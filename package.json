@@ -12,6 +12,8 @@
     "preview": "vite preview",
     "cap:init": "cap init 'Ski GPX Analyzer' 'com.skigpxanalyzer.app'",
     "cap:add": "cap add android",
+    "postcap:add": "node scripts/setup-android.mjs && npm run check:android",
+    "check:android": "node scripts/check-android.mjs",
     "cap:sync": "cap sync android",
     "cap:icons": "capacitor-assets generate --android",
     "build:android": "npm run build && cap sync android",

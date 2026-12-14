@@ -16,6 +16,7 @@ This guide equips autonomous coding agents with everything needed to work effect
   - `npm run check:capacitor`: validate native config types (also part of build).
   - **Running a single test**: `npm test -- src/path/to/file.test.ts` or `npm test -- --grep "test name"`
 - Android workflow:
+  - `npm run cap:add` runs a post-hook on fresh projects to install recording permissions, service and icon. `npm run check:android` validates existing projects.
   - `npm run build:android`: build web bundle then `cap sync android` (syncs assets + native project).
   - `npm run android:dev`: build web bundle, sync, and run on connected device/emulator.
   - `npm run android:studio`: open Android Studio project.

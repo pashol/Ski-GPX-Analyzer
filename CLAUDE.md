@@ -13,6 +13,9 @@ npm run preview      # Preview production build locally
 ```
 
 ### Android Development
+
+Use `npm run cap:add` on fresh checkouts for the recording service, permissions and icon.
+Use `npm run check:android` to validate the generated project before device testing.
 ```bash
 npm run build:android     # Build web app and sync to Android
 npm run android:studio    # Open project in Android Studio

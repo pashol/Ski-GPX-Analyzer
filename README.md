@@ -139,8 +139,11 @@ npm run android:dev
 npm run android:studio
 ```
 
-The generated Android project is ignored. Restore any custom manifest permissions, foreground
-location service configuration, notification icon and file intent filters before device testing.
+The generated Android project is ignored. `npm run cap:add` installs recording permissions,
+the location service and its notification icon on a fresh project. For an existing project run
+`npm run check:android` and reconcile any missing entries with `scripts/setup-android.mjs`.
+Restore custom file intent filters separately. Build a test APK from `android/` with
+`./gradlew :app:assembleDebug` (output: `app/build/outputs/apk/debug/app-debug.apk`).
 
 ## Deployment
 
