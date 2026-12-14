@@ -162,13 +162,48 @@ export function analyze(points: TrackPoint[], distance: Distance, precomputed = 
     if (!first || end <= start) return;
     let active = 0, metres = 0, peak = 0, drop = 0;
     let grade = 0, baseline = 0, steepest = 0;
+    let previousSpeed = 0, windowDistance = 0, windowSeconds = 0;
+    let windowStart = first, previousStart = first;
     for (let i = start + 1; i <= end; i++) {
       const s = samples[i];
-      if (!moving(s)) continue;
-      drop += samples[i - 1].elevation - s.elevation;
+      if (!moving(s)) {
+        windowStart = s;
+        previousSpeed = windowDistance = windowSeconds = 0;
+        continue;
+      }
+      const descent = samples[i - 1].elevation - s.elevation;
+      drop += descent;
       active += s.seconds;
       metres += s.metres;
-      peak = Math.max(peak, s.point.speed!);
+
+      // Prefer measured speed. For position-only exports require two consecutive
+      // intervals of at least a second so one bad fix cannot set the day's peak.
+      const measured = s.point.gpsSpeed;
+      if (measured !== undefined && measured >= 0 && measured < 150) {
+        windowStart = s;
+        peak = Math.max(peak, measured);
+        previousSpeed = windowDistance = windowSeconds = 0;
+      } else {
+        // Bound the vertical contribution at 45° to limit noisy altitude changes.
+        windowDistance += Math.hypot(s.metres, Math.min(Math.abs(descent), s.metres));
+        windowSeconds += s.seconds;
+        if (windowSeconds >= 1) {
+          const speed = windowDistance * 3.6 / windowSeconds;
+          const confirmed = Math.min(previousSpeed, speed);
+          if (confirmed > peak && confirmed < 150) {
+            // A single displaced fix inflates both legs, but not their endpoint span.
+            const from = previousStart.point;
+            const span = distance(from.lat, from.lon, s.point.lat, s.point.lon);
+            const elapsed = (+s.point.time - +from.time) / 1000;
+            const direct = Math.hypot(span, Math.min(span, Math.abs(previousStart.elevation - s.elevation)));
+            peak = Math.max(peak, Math.min(confirmed, direct * 3.6 / elapsed));
+          }
+          previousStart = windowStart;
+          windowStart = s;
+          previousSpeed = speed;
+          windowDistance = windowSeconds = 0;
+        }
+      }
       const slope = s.point.slope ?? 0;
       if (slope > 0) {
         grade += slope * s.metres;
@@ -176,7 +211,9 @@ export function analyze(points: TrackPoint[], distance: Distance, precomputed = 
         steepest = Math.max(steepest, slope);
       }
     }
-    if (drop < 30 || active < 30 || metres < 100 || peak < 5) return;
+    if (end === start + 1) peak = last.point.speed ?? 0;
+    // Short pistes still need sustained movement and meaningful horizontal travel.
+    if (drop < 10 || active < 20 || metres < 100 || peak < 5) return;
     skiSeconds += active;
     skiDistance += metres;
     skiVertical += drop;
@@ -199,8 +236,8 @@ export function analyze(points: TrackPoint[], distance: Distance, precomputed = 
   for (let i = 1; i < samples.length; i++) {
     const s = samples[i];
     const low = samples[bottom];
-    const climbed = s.elevation - low.elevation >= 30 &&
-      +s.point.time - +low.point.time >= 15 &&
+    const climbed = s.elevation - low.elevation >= 15 &&
+      +s.point.time - +low.point.time >= 15_000 &&
       s.point.cumulativeDistance! - low.point.cumulativeDistance! >= 50;
     if (s.boundary || climbed || s.elevation >= samples[top].elevation) {
       record(top, bottom);
@@ -208,6 +245,8 @@ export function analyze(points: TrackPoint[], distance: Distance, precomputed = 
     } else if (s.elevation < low.elevation) bottom = i;
   }
   record(top, bottom);
+  // Preserve a useful speed for tracks with no classified descents.
+  if (runs.length) maxSpeed = runs.reduce((max, run) => Math.max(max, run.maxSpeed), 0);
   const startTime = samples[0]?.point.time ?? new Date();
   const endTime = samples[samples.length - 1]?.point.time ?? startTime;
   const duration = Math.max(0, (+endTime - +startTime) / 1000);

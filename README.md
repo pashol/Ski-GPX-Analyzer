@@ -106,6 +106,9 @@ once before changing the engine, then `npm run test:reference` to compare. Set `
 private folder. Never publish the recordings or reports. A baseline is a comparison, not ground truth.
 
 Overall speed includes elapsed stops. Ski speed uses distance and active time within descents.
+Maximum speed comes from detected runs when available. It prefers device speed; otherwise
+it estimates speed along the slope from consecutive intervals. The speed chart uses a
+smoothed horizontal estimate for position-only tracks, so its peak may differ.
 A sustained climb separates descents; a stationary pause alone does not. Rejected fixes, explicit
 segment boundaries and long gaps do not contribute travel. Device speed is preferred when present.
 

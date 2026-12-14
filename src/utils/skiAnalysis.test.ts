@@ -7,6 +7,42 @@ const fix = (seconds: number, metres: number, ele: number): TrackPoint => ({
 });
 
 describe('ski analysis', () => {
+  it('rejects a position excursion that returns on the next fix', () => {
+    const points = Array.from({ length: 61 }, (_, t) =>
+      fix(t, t * 10 + (t === 20 ? 30 : 0), 500 - 2 * t));
+    expect(calculateStatsAndRuns(points).stats.maxSpeed).toBeCloseTo(Math.hypot(10, 2) * 3.6, 1);
+  });
+
+  it('retains a sparse descent with only its endpoints', () => {
+    const { runs } = calculateStatsAndRuns([fix(0, 0, 500), fix(60, 600, 400)]);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].maxSpeed).toBeCloseTo(36);
+  });
+
+  it('counts short descents separated by a sustained rise but not a shallow roller', () => {
+    const points = Array.from({ length: 81 }, (_, t) => {
+      const height = t <= 25 ? 100 - t * 0.6 : t <= 45 ? 85 + (t - 25) : 105 - (t - 45);
+      return fix(t, t * 6, height + (t === 60 ? 5 : 0));
+    });
+    const { runs } = calculateStatsAndRuns(points);
+    expect(runs).toHaveLength(2);
+    expect(runs[0].verticalDrop).toBeCloseTo(15);
+    expect(runs[1].verticalDrop).toBeCloseTo(35);
+  });
+
+  it('uses a confirmed downhill peak, excluding a single fast fix and transit after skiing', () => {
+    const points = Array.from({ length: 61 }, (_, t) =>
+      fix(t, t * 10 + (t >= 20 ? 20 : 0), 500 - 2 * t));
+    points.push({ ...fix(300, 800, 380), segmentStart: true }, fix(304, 920, 380));
+    const { stats, runs } = calculateStatsAndRuns(points);
+    expect(runs[0].maxSpeed).toBeCloseTo(Math.hypot(10, 2) * 3.6, 1);
+    expect(stats.maxSpeed).toBe(runs[0].maxSpeed);
+  });
+
+  it('does not replace measured device speed with a GPS geometry estimate', () => {
+    const points = Array.from({ length: 61 }, (_, t) => ({ ...fix(t, t * 10, 500 - t), gpsSpeed: 32 }));
+    expect(calculateStatsAndRuns(points).stats.maxSpeed).toBe(32);
+  });
   it('rejects an isolated teleport without losing the return to the original path', () => {
     const { stats } = calculateStatsAndRuns([fix(0, 0, 200), fix(1, 2000, 900), fix(2, 20, 198), fix(3, 30, 197)]);
     expect(stats.maxAltitude).toBe(200);
