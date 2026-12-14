@@ -9,6 +9,8 @@ import { AnalysisView } from './features/analysis/AnalysisView';
 import { ProfileView } from './features/profile/ProfileView';
 import { RunDetailView } from './features/run-detail/RunDetailView';
 import { GPXData, Run, EMPTY_GPX_DATA } from './utils/gpxParser';
+import { recordingRepository as repo } from './platform/recordingRepository';
+import { calculateStatsAndRuns } from './utils/gpxParser';
 import { parseFile } from './utils/parser';
 import { useTranslation } from './i18n';
 import { initNativeApp, useAndroidBackButton, usePlatform, persistence, pickFile } from './platform';
@@ -27,7 +29,10 @@ type AppMode = 'onboarding' | 'home' | 'recording' | 'analysis';
 function App() {
   const { t } = useTranslation();
   const { isNative } = usePlatform();
-  const { isRecording, startRecording, stopRecording, checkForRecovery, recoverRecording, clearRecovery } = useRecording();
+  const {
+    isRecording, busy, error, pendingFinalization, stopResult, retrySaveRecording, discardRecording,
+    startRecording, stopRecording, checkForRecovery, recoverRecording, clearRecovery, quarantineInvalid,
+  } = useRecording();
   const scrollDirection = useScrollDirection();
   
   const [gpxData, setGpxData] = useState<GPXData | null>(null);
@@ -38,43 +43,56 @@ function App() {
   const [showRecovery, setShowRecovery] = useState(false);
   const [headerHidden, setHeaderHidden] = useState(false);
 
-  // Initialize and check onboarding/recovery status
+  const [resumeFailed, setResumeFailed] = useState(false);
+  const [ready, setReady] = useState(!isNative);
+  const [notice, setNotice] = useState<string | null>(null);
+
   useEffect(() => {
-    initNativeApp();
-    
-    const init = async () => {
-      // Check for recovery first (crash recovery takes priority)
-      const hasRecovery = await checkForRecovery();
-      if (hasRecovery) {
-        setShowRecovery(true);
+    let active = true;
+    void initNativeApp();
+    async function boot() {
+      if (!isNative) return;
+      if (await checkForRecovery()) {
+        if (active) setShowRecovery(true);
         return;
       }
-
-      // Check onboarding status (only on native)
-      if (isNative) {
-        const onboardingComplete = await persistence.getItem('onboarding-complete');
-        if (!onboardingComplete) {
-          setAppMode('onboarding');
-          return;
-        }
-
-        // Check for today's session
-        const sessionData = await persistence.getItem('last-session');
-        if (sessionData) {
-          const session = JSON.parse(sessionData);
-          const sessionDate = new Date(session.date);
-          const today = new Date();
-          
-          if (sessionDate.toDateString() === today.toDateString()) {
-            // Auto-load today's session would go here
-            // For now, just show home screen
-          }
-        }
-      }
-    };
-
-    init();
+      const onboarding = await persistence.getItem('onboarding-complete').catch(() => 'unknown');
+      const latest = await repo.loadLatestSaved();
+      if (!active) return;
+      if (latest) {
+        const { snapshot, saved } = latest;
+        setGpxData({ name: snapshot.locationName ?? saved.sessionId, points: snapshot.points,
+          ...calculateStatsAndRuns(snapshot.points) });
+        setFileName(saved.gpxPath ?? saved.path);
+        setAppMode('analysis');
+      } else if (!onboarding) setAppMode('onboarding');
+    }
+    void boot().catch(() => {
+      if (active) setNotice('unreadable');
+    }).finally(() => { if (active) setReady(true); });
+    return () => { active = false; };
   }, [isNative, checkForRecovery]);
+
+  // Also handles an automatic stop on critical battery.
+  useEffect(() => {
+    if (!stopResult || stopResult.status === 'busy') return;
+    setShowRecovery(false);
+    if (stopResult.status === 'empty') {
+      setAppMode('home');
+      setGpxData(null);
+      return;
+    }
+    setGpxData(stopResult.data);
+    setActiveTab('track');
+    setSelectedRun(null);
+    setAppMode('analysis');
+    if (stopResult.status === 'saved') {
+      const { saved } = stopResult;
+      setFileName(saved.gpxPath ?? saved.path);
+      setNotice(stopResult.exportStatus === 'failed' ? 'exportFailed' : 'savedLocally');
+      void persistence.setItem('last-session', JSON.stringify(saved)).catch(console.warn);
+    } else setFileName('');
+  }, [stopResult]);
 
   // Handle header auto-hide based on scroll (not during recording)
   useEffect(() => {
@@ -105,14 +123,7 @@ function App() {
     setSelectedRun(null);
     setAppMode('analysis');
 
-    // Save session info for auto-restore
-    if (isNative) {
-      await persistence.setItem('last-session', JSON.stringify({
-        date: new Date().toISOString(),
-        fileName: name,
-        filePath: name,
-      }));
-    }
+    setNotice(null);
   };
 
   const handleReset = () => {
@@ -139,57 +150,12 @@ function App() {
   };
 
   const handleStartRecording = async () => {
-    console.log('[App] handleStartRecording called');
-    const started = await startRecording();
-    console.log('[App] startRecording result:', started);
-    if (started) {
-      console.log('[App] Setting app mode to recording');
+    setNotice(null);
+    if (await startRecording()) {
       setAppMode('recording');
-      setGpxData({
-        name: 'Recording',
-        points: [],
-        stats: {
-          totalDistance: 0,
-          skiDistance: 0,
-          totalAscent: 0,
-          totalDescent: 0,
-          skiVertical: 0,
-          maxSpeed: 0,
-          avgSpeed: 0,
-          avgSkiSpeed: 0,
-          maxAltitude: 0,
-          minAltitude: 0,
-          elevationDelta: 0,
-          duration: 0,
-          avgSlope: 0,
-          maxSlope: 0,
-          runCount: 0,
-          startTime: new Date(),
-          endTime: new Date(),
-        },
-        runs: [],
-      });
+      setGpxData(EMPTY_GPX_DATA);
       setActiveTab('track');
-    } else {
-      console.error('[App] Failed to start recording');
-      alert('Failed to start recording. Check console logs for details.');
-    }
-  };
-
-  const handleStopRecording = async () => {
-    const finalData = await stopRecording();
-    if (finalData) {
-      setGpxData(finalData);
-      setFileName(`${finalData.name}.gpx`);
-      setAppMode('analysis');
-      
-      // Save session
-      await persistence.setItem('last-session', JSON.stringify({
-        date: new Date().toISOString(),
-        fileName: `${finalData.name}.gpx`,
-        filePath: `${finalData.name}.gpx`,
-      }));
-    }
+    } else if (await checkForRecovery()) setShowRecovery(true);
   };
 
   const handleOnboardingComplete = () => {
@@ -197,14 +163,20 @@ function App() {
   };
 
   const handleResumeRecovery = async () => {
-    await recoverRecording();
-    setShowRecovery(false);
-    setAppMode('recording');
+    const result = await recoverRecording();
+    setResumeFailed(result.status !== 'resumed');
+    if (result.status === 'resumed') {
+      setShowRecovery(false);
+      setAppMode('recording');
+      setGpxData(EMPTY_GPX_DATA);
+    }
   };
 
   const handleDiscardRecovery = async () => {
-    await clearRecovery();
-    setShowRecovery(false);
+    try {
+      await clearRecovery();
+      setShowRecovery(await checkForRecovery());
+    } catch { setResumeFailed(true); }
   };
 
   const handleOpenFile = async (data: GPXData, name: string) => {
@@ -282,10 +254,16 @@ function App() {
     );
   };
 
-  // During recording, only show Track and Map tabs
-  const availableTabs: TabType[] = isRecording 
-    ? ['track', 'map'] 
-    : ['track', 'map', 'analysis', 'profile'];
+  const message = busy && appMode === 'recording' ? t('recording.saving')
+    : pendingFinalization ? t('recording.saveFailed')
+    : error === 'permissionDenied' ? t('recording.permissionDenied')
+    : error === 'read-error' || error === 'invalid-data' || notice === 'unreadable' ? t('recording.unreadable')
+    : error === 'checkpoint' ? t('recording.checkpointFailed')
+    : error?.includes('battery') ? t('recording.battery')
+    : error?.includes('GPS') ? t('recording.signal')
+    : error ? t('recording.startFailed')
+    : notice === 'exportFailed' ? t('recording.exportFailed')
+    : notice === 'savedLocally' ? t('recording.savedLocally') : null;
 
   return (
     <div className="app">
@@ -319,21 +297,44 @@ function App() {
       )}
 
       <main className={`app-main ${appMode === 'onboarding' ? 'onboarding-mode' : ''}`}>
+        {message && !showRecovery && (
+          <div className="save-status" role={pendingFinalization || error ? 'alert' : 'status'}>
+            {message}
+            {error === 'invalid-data' && (
+              <button onClick={async () => {
+                if (!window.confirm(t('recovery.quarantine'))) return;
+                try { await quarantineInvalid(); } catch { setNotice('unreadable'); }
+                setShowRecovery(await checkForRecovery());
+              }}>{t('recovery.quarantine')}</button>
+            )}
+            {pendingFinalization && <>
+              <button disabled={busy} onClick={retrySaveRecording}>{t('recording.retrySave')}</button>
+              <button disabled={busy} onClick={async () => {
+                if (window.confirm(t('recording.confirmDiscard'))) {
+                  await discardRecording();
+                  handleReset();
+                }
+              }}>{t('recovery.discard')}</button>
+            </>}
+          </div>
+        )}
         {renderContent()}
       </main>
 
       {/* Recovery Prompt Modal */}
       {showRecovery && (
         <RecoveryPrompt
+          busy={busy}
+          failed={resumeFailed}
           onResume={handleResumeRecovery}
           onDiscard={handleDiscardRecovery}
         />
       )}
 
       {/* Floating Record Button - only on native platforms */}
-      {isNative && (
+      {isNative && ready && !busy && !pendingFinalization && !showRecovery && appMode !== 'onboarding' && (
         <FloatingRecordButton
-          onClick={isRecording ? handleStopRecording : handleStartRecording}
+          onClick={isRecording ? stopRecording : handleStartRecording}
           isRecording={isRecording}
         />
       )}

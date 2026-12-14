@@ -70,6 +70,9 @@ vi.mock('@/contexts/UnitsContext', () => ({
 
 // Mock Leaflet - mock the global L object
 const mockMap = {
+  on: vi.fn(),
+  off: vi.fn(),
+  invalidateSize: vi.fn(),
   setView: vi.fn(),
   fitBounds: vi.fn(),
   hasLayer: vi.fn(() => false),
@@ -85,14 +88,14 @@ const mockTileLayer = {
 
 const mockPolyline = {
   addTo: vi.fn(() => mockPolyline),
-  bindPopup: vi.fn(),
+  bindPopup: vi.fn().mockReturnThis(),
   on: vi.fn(),
   bringToFront: vi.fn(),
 };
 
 const mockMarker = {
   addTo: vi.fn(() => mockMarker),
-  bindPopup: vi.fn(),
+  bindPopup: vi.fn().mockReturnThis(),
   on: vi.fn(),
 };
 
@@ -192,7 +195,7 @@ describe('MapView', () => {
       render(<MapView data={data} onRunSelect={mockOnRunSelect} />);
       
       expect(screen.getByText('Points')).toBeInTheDocument();
-      expect(screen.getByText('Runs')).toBeInTheDocument();
+      expect(screen.getByText('Runs', { selector: '.map-stat .label' })).toBeInTheDocument();
       expect(screen.getByText('Distance')).toBeInTheDocument();
     });
   });
@@ -338,7 +341,8 @@ describe('MapView', () => {
       const toggleBtn = document.querySelector('.map-toggle-control button');
       fireEvent.click(toggleBtn!);
       
-      const pisteCheckbox = screen.getByLabelText('Ski Pistes');
+      const pisteCheckbox = screen.getByRole('checkbox', { name: /Ski Pistes$/ });
+      expect(pisteCheckbox).toBeChecked();
       fireEvent.click(pisteCheckbox);
       
       // Should toggle off (default is on)
@@ -445,8 +449,8 @@ describe('MapView', () => {
       const data = createMockGPXData();
       render(<MapView data={data} onRunSelect={mockOnRunSelect} />);
       
-      const runsStat = screen.getByText('1');
-      expect(runsStat).toBeInTheDocument();
+      const runsStat = screen.getByText('Runs', { selector: '.map-stat .label' });
+      expect(runsStat.parentElement).toHaveTextContent(/^Runs1$/);
     });
   });
 });

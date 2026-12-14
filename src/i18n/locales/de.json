@@ -112,6 +112,8 @@
     }
   },
   "analysis": {
+    "movingSpeed": "Ø in Bewegung",
+    "overallSpeed": "Gesamt-Ø",
     "title": "Leistungsanalyse",
     "score": "Punktzahl",
     "speedDistribution": "Geschwindigkeitsverteilung",
@@ -220,6 +222,17 @@
     "bpm": "bpm"
   },
   "recording": {
+    "saving": "Speichern…",
+    "savedLocally": "Auf diesem Gerät gespeichert.",
+    "saveFailed": "Aufnahme nicht gespeichert. App offen lassen und erneut versuchen.",
+    "retrySave": "Speichern wiederholen",
+    "exportFailed": "Lokal gespeichert. Öffentlicher GPX-Export fehlgeschlagen.",
+    "checkpointFailed": "Sicherung fehlgeschlagen. App offen lassen.",
+    "unreadable": "Aufnahmespeicher nicht lesbar.",
+    "confirmDiscard": "Ungesicherte Aufnahme endgültig verwerfen?",
+    "signal": "Kein GPS-Signal.",
+    "battery": "Akku schwach. Zwischenstand wird gesichert.",
+    "placeLookup": "Ungefähren Startort zur Ortsnamensuche mit OpenStreetMap teilen",
     "recording": "Aufnahme",
     "startRecording": "Aufnahme starten",
     "stopRecording": "Aufnahme stoppen",
@@ -246,6 +259,8 @@
     "continueSession": "Session fortsetzen"
   },
   "recovery": {
+    "quarantine": "Beschädigte Sicherungen ohne Löschen aussondern?",
+    "resumeFailed": "Wiederherstellung fehlgeschlagen. Bitte erneut versuchen.",
     "title": "Aufnahme wiederherstellen?",
     "description": "Eine Aufnahme wurde unterbrochen. Möchtest du fortfahren oder verwerfen?",
     "resume": "Aufnahme fortsetzen",

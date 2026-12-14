@@ -15,7 +15,10 @@ export interface MockPosition {
 }
 
 export class GeolocationMock {
-  private watchCallbacks = new Map<string, (position: Position | null) => void>();
+  private watchCallbacks = new Map<string, (position: Position | null, error?: Error) => void>();
+  emitError() {
+    this.watchCallbacks.forEach(cb => cb(null, new Error('GPS unavailable')));
+  }
   private watchIdCounter = 0;
   private autoEmitInterval: NodeJS.Timeout | null = null;
   private currentPosition: MockPosition | null = null;
@@ -85,7 +88,7 @@ export class GeolocationMock {
 
   async watchPosition(
     options: PositionOptions,
-    callback: (position: Position | null) => void
+    callback: (position: Position | null, error?: Error) => void
   ): Promise<string> {
     const watchId = `watch-${++this.watchIdCounter}`;
     this.watchCallbacks.set(watchId, callback);

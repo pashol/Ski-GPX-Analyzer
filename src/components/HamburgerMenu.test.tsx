@@ -3,6 +3,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { HamburgerMenu } from './HamburgerMenu';
 
+const setLanguage = vi.fn();
+
+it('requires explicit permission for approximate place lookup', () => {
+  render(<HamburgerMenu onOpenFile={vi.fn()} />);
+  fireEvent.click(screen.getByLabelText('Toggle Menu'));
+  const toggle = screen.getByRole('checkbox');
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  expect(localStorage.getItem('approximate-place')).toBe('yes');
+  localStorage.removeItem('approximate-place');
+});
+
 // Mock i18n
 vi.mock('../i18n', () => ({
   useTranslation: () => ({
@@ -17,7 +29,7 @@ vi.mock('../i18n', () => ({
       return translations[key] || key;
     },
     language: 'en',
-    setLanguage: vi.fn(),
+    setLanguage,
   }),
   Language: {} as any,
   SUPPORTED_LANGUAGES: ['en', 'it', 'de', 'fr'],
@@ -119,6 +131,13 @@ describe('HamburgerMenu', () => {
       fireEvent.click(button);
       
       expect(screen.getByText('Open File')).toBeInTheDocument();
+    });
+
+    it('selects the language code for the chosen name', () => {
+      render(<HamburgerMenu onOpenFile={mockOnOpenFile} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Toggle Menu' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }));
+      expect(setLanguage).toHaveBeenCalledWith('de');
     });
 
     it('should render all language options', () => {

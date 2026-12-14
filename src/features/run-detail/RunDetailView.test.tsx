@@ -194,7 +194,7 @@ describe('RunDetailView', () => {
       
       render(<RunDetailView data={data} run={run} onBack={mockOnBack} onViewOnMap={mockOnViewOnMap} />);
       
-      expect(screen.getByText('Back to Overview')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Back to Overview$/ })).toBeInTheDocument();
     });
 
     it('should render run analysis title', () => {
@@ -212,7 +212,7 @@ describe('RunDetailView', () => {
       
       render(<RunDetailView data={data} run={run} onBack={mockOnBack} onViewOnMap={mockOnViewOnMap} />);
       
-      expect(screen.getByText('View on Map')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /View on Map$/ })).toBeInTheDocument();
     });
 
     it('should render SVG chart', () => {
@@ -233,7 +233,7 @@ describe('RunDetailView', () => {
       
       render(<RunDetailView data={data} run={run} onBack={mockOnBack} onViewOnMap={mockOnViewOnMap} />);
       
-      const backBtn = screen.getByText('Back to Overview');
+      const backBtn = screen.getByRole('button', { name: /Back to Overview$/ });
       fireEvent.click(backBtn);
       
       expect(mockOnBack).toHaveBeenCalled();
@@ -245,7 +245,7 @@ describe('RunDetailView', () => {
       
       render(<RunDetailView data={data} run={run} onBack={mockOnBack} onViewOnMap={mockOnViewOnMap} />);
       
-      const mapBtn = screen.getByText('View on Map');
+      const mapBtn = screen.getByRole('button', { name: /View on Map$/ });
       fireEvent.click(mapBtn);
       
       expect(mockOnViewOnMap).toHaveBeenCalled();
@@ -277,7 +277,7 @@ describe('RunDetailView', () => {
       
       render(<RunDetailView data={data} run={run} onBack={mockOnBack} onViewOnMap={mockOnViewOnMap} />);
       
-      expect(screen.getByText('Distance')).toBeInTheDocument();
+      expect(screen.getByText('Distance', { selector: '.stat-label' })).toBeInTheDocument();
     });
 
     it('should render vertical drop stat', () => {
@@ -375,7 +375,7 @@ describe('RunDetailView', () => {
       
       render(<RunDetailView data={data} run={run} onBack={mockOnBack} onViewOnMap={mockOnViewOnMap} />);
       
-      expect(screen.getByText('Distance')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Distance' })).toBeInTheDocument();
       expect(screen.getByText('Time')).toBeInTheDocument();
     });
   });

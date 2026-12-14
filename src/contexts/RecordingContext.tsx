@@ -5,9 +5,19 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { TrackPoint, GPXData, calculateStatsAndRuns, formatDuration } from '../utils/gpxParser';
 import { generateGPX } from '../utils/gpxWriter';
-import { saveGPXFile, writeTempFile, deleteTempFile } from '../platform/fileSaver';
+import { saveGPXFile } from '../platform/fileSaver';
+import { requestLocationPermissions } from '../platform/permissions';
+import { recordingRepository as repo, RecordingSnapshot, SavedRecording } from '../platform/recordingRepository';
 import { reverseGeocode } from '../utils/reverseGeocode';
 import { getNetworkStatus } from '../platform/networkMonitor';
+
+
+export type RecoveryResult = { status: 'resumed'; sessionId: string } | { status: 'unavailable' }
+  | { status: 'failed'; message: string };
+export type StopRecordingResult =
+  | { status: 'saved'; data: GPXData; saved: SavedRecording; exportStatus: 'exported' | 'failed' | 'not-attempted' }
+  | { status: 'save-failed'; data: GPXData; message: string }
+  | { status: 'empty' } | { status: 'busy' };
 
 interface RecordingState {
   isRecording: boolean;
@@ -23,11 +33,16 @@ interface RecordingState {
 
 interface RecordingContextValue extends RecordingState {
   startRecording: () => Promise<boolean>;
-  stopRecording: () => Promise<GPXData | null>;
+  stopRecording: () => Promise<StopRecordingResult>;
+  retrySaveRecording: () => Promise<StopRecordingResult>;
+  pendingFinalization: boolean;
+  busy: boolean;
+  stopResult: StopRecordingResult | null;
   discardRecording: () => Promise<void>;
   checkForRecovery: () => Promise<boolean>;
-  recoverRecording: () => Promise<void>;
+  recoverRecording: () => Promise<RecoveryResult>;
   clearRecovery: () => Promise<void>;
+  quarantineInvalid: () => Promise<void>;
 }
 
 const RecordingContext = createContext<RecordingContextValue | null>(null);
@@ -42,8 +57,6 @@ const LOW_BATTERY_THRESHOLD = 0.10; // 10%
 const CRITICAL_BATTERY_THRESHOLD = 0.05; // 5%
 const MIN_STORAGE_MB = 50; // 50MB minimum
 const NOTIFICATION_ID = 1;
-// If graceful-pause autosave is older than this, treat it as a crash (reboot/force-stop)
-const GRACEFUL_PAUSE_STALE_MS = AUTOSAVE_INTERVAL * 3; // 3 minutes
 
 // Battery API type declaration
 interface BatteryManager extends EventTarget {
@@ -96,13 +109,18 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
   const lastLocationTimeRef = useRef<number>(0);
   const hasGoodFirstPointRef = useRef(false);
   const batteryRef = useRef<BatteryManager | null>(null);
-  const isAppActiveRef = useRef(true);
-  // C1: Concurrency guard — prevents double-start or double-stop
-  const isTransitioningRef = useRef(false);
 
-  // Refs for callbacks and state that need stable references for event listeners
-  const stopRecordingRef = useRef<() => Promise<GPXData | null>>(() => Promise.resolve(null));
-  const autoSaveRef = useRef<(isGracefulPause?: boolean) => Promise<void>>(() => Promise.resolve());
+  const session = useRef<RecordingSnapshot | null>(null);
+  const epoch = useRef(0);
+  const accepting = useRef(false);
+  const transitioning = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [stopResult, setStopResult] = useState<StopRecordingResult | null>(null);
+  const stopRecordingRef = useRef<() => Promise<StopRecordingResult>>(async () => ({ status: 'empty' }));
+  const transition = (value: boolean) => {
+    transitioning.current = value;
+    setBusy(value);
+  };
   const stateRef = useRef<RecordingState>(state);
 
   // Keep stateRef synchronized with current state
@@ -170,9 +188,8 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
   const handlePosition = useCallback((position: Position | null) => {
     if (!position) return;
 
-    // H3: Reject GPS callbacks that arrive after recording has been stopped/discarded
-    if (!stateRef.current.isRecording) return;
 
+    if (!accepting.current) return;
     const { latitude, longitude, altitude, accuracy } = position.coords;
     const timestamp = position.timestamp;
 
@@ -197,6 +214,8 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
       lon: longitude,
       ele,
       time: new Date(timestamp),
+      accuracy,
+      gpsSpeed: position.coords.speed != null && position.coords.speed >= 0 ? position.coords.speed * 3.6 : undefined,
     };
 
     pointsRef.current.push(point);
@@ -204,9 +223,11 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
     // Try to get location name from first good point (only if online)
     if (!hasGoodFirstPointRef.current && accuracy < 20) {
       hasGoodFirstPointRef.current = true;
-      if (getNetworkStatus()) {
-        reverseGeocode(latitude, longitude).then(name => {
-          if (name) {
+      const token = epoch.current;
+      if (getNetworkStatus() && localStorage.getItem('approximate-place') === 'yes') {
+        reverseGeocode(Number(latitude.toFixed(2)), Number(longitude.toFixed(2))).then(name => {
+          if (name && token === epoch.current && session.current) {
+            session.current.locationName = name;
             setState(prev => ({ ...prev, locationName: name }));
           }
         }).catch(error => {
@@ -221,6 +242,34 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
       pointCount: pointsRef.current.length,
     }));
   }, []);
+
+
+  const autoSave = useCallback(async () => {
+    const snapshot = session.current;
+    if (!accepting.current || !snapshot?.points.length) return;
+    const token = epoch.current;
+    try {
+      await repo.saveCheckpoint(snapshot);
+    } catch {
+      if (epoch.current === token) setState(prev => ({ ...prev, error: 'checkpoint' }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isNative) return;
+    let mounted = true;
+    let unregister: (() => Promise<void>) | undefined;
+    void CapacitorApp.addListener('appStateChange', async ({ isActive }) => {
+      if (mounted && !isActive) await autoSave();
+    }).then(handle => {
+      if (!mounted) return handle.remove();
+      unregister = () => handle.remove();
+    }).catch(console.warn);
+    return () => {
+      mounted = false;
+      void unregister?.().catch(console.warn);
+    };
+  }, [autoSave, isNative]);
 
   const handleBatteryChange = useCallback(async () => {
     if (!batteryRef.current) return;
@@ -237,84 +286,10 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
     } else if (level <= LOW_BATTERY_THRESHOLD && watchIdRef.current) {
       // Low battery - warn and auto-save (only if recording)
       setState(prev => ({ ...prev, error: 'Low battery - saving progress' }));
-      await autoSaveRef.current();
+      await autoSave();
     }
-  }, []);
+  }, [autoSave]);
 
-  // M5: App state listener — guard against unmount race where addListener promise
-  //     resolves after the component has already been torn down.
-  useEffect(() => {
-    if (!isNative) return;
-
-    let mounted = true;
-    let listenerHandle: { remove: () => void } | null = null;
-
-    CapacitorApp.addListener('appStateChange', async ({ isActive }) => {
-      isAppActiveRef.current = isActive;
-
-      // Only trigger autosave if we're currently recording
-      if (stateRef.current.isRecording && pointsRef.current.length > 0) {
-        if (!isActive) {
-          // App going to background — pause periodic autosave to prevent it
-          // from overwriting the graceful pause flag
-          if (autosaveIntervalRef.current) {
-            clearInterval(autosaveIntervalRef.current);
-            autosaveIntervalRef.current = null;
-          }
-          console.log('[RecordingContext] App backgrounded during recording, saving state...');
-          await autoSaveRef.current(true);
-        } else {
-          // App coming back to foreground — restart periodic autosave
-          console.log('[RecordingContext] App resumed, updating recording state...');
-          if (!autosaveIntervalRef.current) {
-            autosaveIntervalRef.current = setInterval(() => autoSaveRef.current(), AUTOSAVE_INTERVAL);
-          }
-          // Only delete the autosave once we have confirmed a new GPS point has
-          // arrived (handled by handlePosition) — for now, leave it in place and
-          // let the next periodic save overwrite it with fresh non-graceful data.
-          // This prevents deleting the only backup if the GPS watch has silently died.
-        }
-      }
-    }).then(handle => {
-      if (!mounted) {
-        // Component unmounted before promise resolved — clean up immediately
-        handle.remove();
-      } else {
-        listenerHandle = handle;
-      }
-    });
-
-    return () => {
-      mounted = false;
-      if (listenerHandle) {
-        listenerHandle.remove();
-      }
-    };
-  }, [isNative]);
-
-  const autoSave = useCallback(async (isGracefulPause = false) => {
-    if (pointsRef.current.length === 0) return;
-
-    try {
-      // M6: Snapshot the array before serializing to avoid mid-serialize mutation
-      const autosaveData = {
-        points: [...pointsRef.current],
-        startTime: stateRef.current.startTime?.toISOString(),
-        locationName: stateRef.current.locationName,
-        timestamp: Date.now(),
-        isGracefulPause,
-      };
-      await writeTempFile('recording-autosave.json', JSON.stringify(autosaveData));
-    } catch (error) {
-      console.error('Auto-save failed:', error instanceof Error ? error.message : String(error));
-    }
-  }, []);
-
-  // Update ref after autoSave is defined
-  autoSaveRef.current = autoSave;
-
-  // H7 (L5): Battery monitoring setup extracted as helper so both startRecording
-  //          and recoverRecording can call it without duplication.
   const setupBatteryMonitoring = useCallback(async () => {
     // M7: Battery setup must NOT propagate errors — it's non-essential
     if (!('getBattery' in navigator)) return;
@@ -348,61 +323,53 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const startRecording = async (): Promise<boolean> => {
-    // C1: Prevent concurrent start calls
-    if (isTransitioningRef.current) {
-      console.warn('[RecordingContext] startRecording called while already transitioning');
-      return false;
-    }
-    if (stateRef.current.isRecording) {
-      console.warn('[RecordingContext] startRecording called while already recording');
-      return false;
-    }
-    isTransitioningRef.current = true;
 
-    console.log('[RecordingContext] startRecording called');
-
-    // Check storage first
-    const hasStorage = await checkStorage();
-    if (!hasStorage) {
-      console.error('[RecordingContext] Storage check failed');
-      alert('Cannot start recording: insufficient storage space');
-      isTransitioningRef.current = false;
-      return false;
+  const release = async () => {
+    accepting.current = false;
+    epoch.current++;
+    for (const timer of [elapsedIntervalRef, statsIntervalRef, autosaveIntervalRef, notificationIntervalRef]) {
+      if (timer.current) clearInterval(timer.current);
+      timer.current = null;
     }
+    batteryRef.current?.removeEventListener('levelchange', handleBatteryChange);
+    batteryRef.current = null;
+    const id = watchIdRef.current;
+    watchIdRef.current = null;
+    if (id) await Geolocation.clearWatch({ id }).catch(console.warn);
+    if (isNative) await ForegroundService.stopForegroundService().catch(console.warn);
+  };
 
-    // Clear any existing autosave file before starting new recording
+  const checkForRecovery = useCallback(async () => {
+    const result = await repo.loadRecovery();
+    setState(prev => ({ ...prev, error: result.status === 'unreadable' ? result.reason
+      : ['invalid-data', 'read-error'].includes(prev.error ?? '') ? null : prev.error }));
+    return result.status === 'available';
+  }, []);
+
+  const begin = async (resume: boolean): Promise<RecoveryResult> => {
+    if (transitioning.current || session.current) return { status: 'unavailable' };
+    transition(true);
+    const token = ++epoch.current;
     try {
-      await deleteTempFile('recording-autosave.json');
-      console.log('[RecordingContext] Cleared existing autosave file');
-    } catch (error) {
-      // File may not exist, that's fine
-      console.log('[RecordingContext] No existing autosave file to clear');
-    }
-
-    // C2: Track what was successfully started so we can roll back on partial failure
-    let foregroundStarted = false;
-    let watchId: string | null = null;
-
-    try {
-      // Start foreground service
+      const recovery = await repo.loadRecovery();
+      if (recovery.status === 'unreadable') throw Error(recovery.reason);
+      if (resume && recovery.status !== 'available') return { status: 'unavailable' };
+      if (!resume && recovery.status === 'available') throw Error('recovery');
+      const snapshot: RecordingSnapshot = recovery.status === 'available' ? recovery.checkpoint : {
+        sessionId: crypto.randomUUID(), startTime: new Date(), phase: 'recording', points: [], locationName: null,
+      };
+      if (snapshot.phase === 'pending-finalization') {
+        session.current = snapshot;
+        pointsRef.current = snapshot.points;
+        setStopResult({ status: 'save-failed', data: analyze(snapshot), message: 'saveFailed' });
+        return { status: 'unavailable' };
+      }
+      if (!await checkStorage()) return { status: 'failed', message: 'storage' };
+      if (await requestLocationPermissions() === 'denied') throw Error('permissionDenied');
       if (isNative) {
-        console.log('[RecordingContext] Creating notification channel...');
-        try {
-          // Create notification channel (required on Android 8.0+)
-          await ForegroundService.createNotificationChannel({
-            id: 'ski-recording',
-            name: 'GPS Recording',
-            description: 'Notifications for active GPS recording sessions',
-            importance: 2, // IMPORTANCE_LOW - silent, visible in shade
-          });
-          console.log('[RecordingContext] Notification channel created');
-        } catch (error) {
-          console.warn('[RecordingContext] Failed to create notification channel (may already exist):', error instanceof Error ? error.message : String(error));
-        }
-
-        console.log('[RecordingContext] Starting foreground service...');
-        try {
+        await ForegroundService.createNotificationChannel({
+          id: 'ski-recording', name: 'GPS Recording', importance: 2,
+        }).catch(console.warn);
           await ForegroundService.startForegroundService({
             id: NOTIFICATION_ID,
             title: '🎿 Recording Active',
@@ -411,475 +378,127 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
             notificationChannelId: 'ski-recording',
             serviceType: ServiceType.Location,
           });
-          foregroundStarted = true;
-          console.log('[RecordingContext] Foreground service started successfully');
-        } catch (error) {
-          const errorMsg = error instanceof Error ? error.message : String(error);
-          console.error('[RecordingContext] Failed to start foreground service:', errorMsg);
-          alert('Cannot start recording: notification permission required. Please enable notifications in Settings.');
-          setState(prev => ({
-            ...prev,
-            error: 'Cannot start recording: notification permission required. Check Settings.'
-          }));
-          isTransitioningRef.current = false;
-          return false;
-        }
-      }
 
-      // Start GPS watch
-      console.log('[RecordingContext] Starting GPS watch...');
-      const watchId = await Geolocation.watchPosition(
+      }
+      session.current = snapshot;
+      pointsRef.current = snapshot.points;
+      lastLocationTimeRef.current = snapshot.points[snapshot.points.length - 1]?.time.getTime() ?? 0;
+      hasGoodFirstPointRef.current = !!snapshot.locationName;
+      accepting.current = true;
+      setStopResult(null);
+      setState(prev => ({ ...prev, error: null, gpsAccuracy: null }));
+      let startupError = false;
+      watchIdRef.current = await Geolocation.watchPosition(
         { enableHighAccuracy: true, timeout: 10000, interval: 1000, minimumUpdateInterval: 1000 },
-        handlePosition
+        (position, error) => {
+          if (token !== epoch.current || !accepting.current) return;
+          if (error) {
+            startupError = true;
+            setState(prev => ({ ...prev, error: 'GPS unavailable' }));
+          }
+          else handlePosition(position);
+        }
       );
-      watchIdRef.current = watchId;
-      console.log('[RecordingContext] GPS watch started, ID:', watchId);
-
-      // M7: Battery monitoring in its own try/catch — must not abort startup
       await setupBatteryMonitoring();
-
-      // Start timers
-      const startTime = new Date();
-      elapsedIntervalRef.current = setInterval(() => {
-        setState(prev => ({
-          ...prev,
-          elapsedSeconds: Math.floor((Date.now() - startTime.getTime()) / 1000),
-        }));
-      }, 1000);
-
+      if (startupError) throw Error('GPS unavailable');
+      const elapsed = () => Math.max(0, Math.floor((Date.now() - snapshot.startTime.getTime()) / 1000));
+      setState(prev => ({ ...prev, isRecording: true, points: snapshot.points, pointCount: snapshot.points.length,
+        startTime: snapshot.startTime, locationName: snapshot.locationName, elapsedSeconds: elapsed(), liveData: null }));
+      elapsedIntervalRef.current = setInterval(() => setState(prev => ({ ...prev, elapsedSeconds: elapsed() })), 1000);
       statsIntervalRef.current = setInterval(updateLiveStats, STATS_UPDATE_INTERVAL);
-      autosaveIntervalRef.current = setInterval(autoSave, AUTOSAVE_INTERVAL);
       notificationIntervalRef.current = setInterval(updateNotification, NOTIFICATION_UPDATE_INTERVAL);
-
-      setState({
-        isRecording: true,
-        points: [],
-        startTime,
-        elapsedSeconds: 0,
-        liveData: null,
-        locationName: null,
-        error: null,
-        gpsAccuracy: null,
-        pointCount: 0,
-      });
-
-      pointsRef.current = [];
-      lastLocationTimeRef.current = 0;
-      hasGoodFirstPointRef.current = false;
-
-      console.log('[RecordingContext] Recording started successfully');
-      isTransitioningRef.current = false;
-      return true;
+      autosaveIntervalRef.current = setInterval(autoSave, AUTOSAVE_INTERVAL);
+      updateLiveStats();
+      return { status: 'resumed', sessionId: snapshot.sessionId };
     } catch (error) {
-      // C2: Roll back anything that was started
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      console.error('[RecordingContext] Failed to start recording, rolling back:', errorMsg);
-
-      if (watchId) {
-        try { await Geolocation.clearWatch({ id: watchId }); } catch { /* ignore */ }
-        watchIdRef.current = null;
-      }
-      if (foregroundStarted && isNative) {
-        try { await ForegroundService.stopForegroundService(); } catch { /* ignore */ }
-      }
-      if (elapsedIntervalRef.current) { clearInterval(elapsedIntervalRef.current); elapsedIntervalRef.current = null; }
-      if (statsIntervalRef.current) { clearInterval(statsIntervalRef.current); statsIntervalRef.current = null; }
-      if (autosaveIntervalRef.current) { clearInterval(autosaveIntervalRef.current); autosaveIntervalRef.current = null; }
-      if (notificationIntervalRef.current) { clearInterval(notificationIntervalRef.current); notificationIntervalRef.current = null; }
-      if (batteryRef.current) {
-        try { batteryRef.current.removeEventListener('levelchange', handleBatteryChange); } catch { /* ignore */ }
-        batteryRef.current = null;
-      }
-
-      alert(`Failed to start recording: ${errorMsg}`);
-      setState(prev => ({ ...prev, error: 'Failed to start recording' }));
-      isTransitioningRef.current = false;
-      return false;
+      await release();
+      session.current = null;
+      pointsRef.current = [];
+      const message = error instanceof Error ? error.message : 'startFailed';
+      setState(prev => ({ ...prev, isRecording: false, error: message }));
+      return { status: 'failed', message };
+    } finally {
+      transition(false);
     }
   };
+  const startRecording = async () => (await begin(false)).status === 'resumed';
+  const recoverRecording = () => begin(true);
 
-  const stopRecording = async (): Promise<GPXData | null> => {
-    // C1: Prevent concurrent stop calls
-    if (isTransitioningRef.current) {
-      console.warn('[RecordingContext] stopRecording called while already transitioning');
-      return null;
-    }
-    isTransitioningRef.current = true;
+  function analyze(snapshot: RecordingSnapshot): GPXData {
+    const points = snapshot.points.map(point => ({ ...point }));
+    return { name: snapshot.locationName || snapshot.startTime.toISOString(), points, ...calculateStatsAndRuns(points) };
+  }
 
-    const cleanupErrors: string[] = [];
+  function reset() {
+    session.current = null;
+    pointsRef.current = [];
+    setState({ isRecording: false, points: [], pointCount: 0, elapsedSeconds: 0, gpsAccuracy: null,
+      startTime: null, liveData: null, error: null, locationName: null });
+  }
 
-    // Clear all timers and watchers with error handling
-    if (watchIdRef.current) {
-      try {
-        await Geolocation.clearWatch({ id: watchIdRef.current });
-      } catch (error) {
-        cleanupErrors.push('Failed to stop GPS watch');
-        console.error('[RecordingContext] Failed to clear GPS watch:', error);
-      }
-      watchIdRef.current = null;
-    }
-
-    if (elapsedIntervalRef.current) {
-      clearInterval(elapsedIntervalRef.current);
-      elapsedIntervalRef.current = null;
-    }
-
-    if (statsIntervalRef.current) {
-      clearInterval(statsIntervalRef.current);
-      statsIntervalRef.current = null;
-    }
-
-    if (autosaveIntervalRef.current) {
-      clearInterval(autosaveIntervalRef.current);
-      autosaveIntervalRef.current = null;
-    }
-
-    if (notificationIntervalRef.current) {
-      clearInterval(notificationIntervalRef.current);
-      notificationIntervalRef.current = null;
-    }
-
-    // Stop foreground service
-    if (isNative) {
-      try {
-        await ForegroundService.stopForegroundService();
-      } catch (error) {
-        cleanupErrors.push('Failed to stop foreground service');
-        console.error('[RecordingContext] Failed to stop foreground service:', error);
-      }
-    }
-
-    // Remove battery listener
-    if (batteryRef.current) {
-      try {
-        batteryRef.current.removeEventListener('levelchange', handleBatteryChange);
-      } catch (error) {
-        console.error('[RecordingContext] Failed to remove battery listener:', error);
-      }
-      batteryRef.current = null;
-    }
-
-    // Log any cleanup errors
-    if (cleanupErrors.length > 0) {
-      console.error('[RecordingContext] Cleanup errors:', cleanupErrors);
-    }
-
-    // Calculate final stats
-    if (pointsRef.current.length === 0) {
-      setState(prev => ({ ...prev, isRecording: false }));
-      isTransitioningRef.current = false;
-      return null;
-    }
-
-    const { stats, runs } = calculateStatsAndRuns(pointsRef.current);
-    const finalData: GPXData = {
-      name: stateRef.current.locationName || 'Recording',
-      points: pointsRef.current,
-      stats,
-      runs,
-    };
-
-    // Generate and save GPX
-    let savedSuccessfully = false;
+  const finish = async (retry: boolean): Promise<StopRecordingResult> => {
+    const snapshot = session.current;
+    if (transitioning.current || !snapshot || retry !== (snapshot.phase === 'pending-finalization')) return { status: 'busy' };
+    transition(true);
+    snapshot.phase = 'pending-finalization';
+    setState(prev => ({ ...prev, isRecording: false }));
     try {
-      // H4: Use recording start time for the filename date, not stop time
-      const recordingStart = stateRef.current.startTime || new Date();
-      const dateStr = recordingStart.toISOString().split('T')[0];
-      // H5: Include time in filename to avoid collisions for same-day same-location recordings
-      const timeStr = recordingStart.toISOString().slice(11, 19).replace(/:/g, '-');
-      const location = stateRef.current.locationName || 'Unknown';
-      // L2: Truncate sanitized location name to 50 chars to respect filesystem limits
-      const sanitizedLocation = location.replace(/[^a-z0-9]/gi, '_').slice(0, 50);
-      const fileName = `${dateStr}_${timeStr}_${sanitizedLocation}.gpx`;
-
-      const gpxContent = generateGPX(pointsRef.current, finalData.name);
-      await saveGPXFile(gpxContent, fileName);
-      savedSuccessfully = true;
-
-      // Clear autosave only if save succeeded
-      await deleteTempFile('recording-autosave.json');
-    } catch (error) {
-      console.error('Failed to save GPX:', error instanceof Error ? error.message : String(error));
-      setState(prev => ({
-        ...prev,
-        isRecording: false, // Always set this to false on error
-        error: 'Failed to save GPX file. Recording data is still available.'
-      }));
-      // Keep the recording data and autosave file for recovery
-      isTransitioningRef.current = false;
-      return finalData;
-    }
-
-    // Only clear data if save succeeded
-    if (savedSuccessfully) {
-      setState(prev => ({
-        ...prev,
-        isRecording: false,
-        points: [],
-        liveData: null,
-      }));
-
-      pointsRef.current = [];
-    }
-
-    isTransitioningRef.current = false;
-    return finalData;
+      if (!retry) await release();
+      if (!snapshot.points.length) {
+        reset();
+        setStopResult({ status: 'empty' });
+        return { status: 'empty' };
+      }
+      let saved: SavedRecording;
+      try {
+        saved = await repo.finalize(snapshot);
+      } catch (error) {
+        await repo.saveCheckpoint(snapshot).catch(console.warn);
+        const failed = { status: 'save-failed' as const, data: analyze(snapshot), message: String(error) };
+        setStopResult(failed);
+        return failed;
+      }
+      let exportStatus: 'exported' | 'failed' = 'exported';
+      try {
+        const fileName = `${snapshot.startTime.toISOString().replace(/[:.]/g, '-')}_${snapshot.sessionId}.gpx`;
+        await saveGPXFile(generateGPX(snapshot.points, snapshot.locationName || snapshot.sessionId), fileName);
+      } catch { exportStatus = 'failed'; }
+      const result = { status: 'saved' as const, data: analyze(snapshot), saved, exportStatus };
+      reset();
+      setStopResult(result);
+      return result;
+    } finally { transition(false); }
   };
-
-  // Update ref after stopRecording is defined
+  const stopRecording = () => finish(false);
+  const retrySaveRecording = () => finish(true);
   stopRecordingRef.current = stopRecording;
 
-  // H2: discardRecording must be async to properly await cleanup operations
-  const discardRecording = async (): Promise<void> => {
-    // Set watchIdRef to null first so handlePosition rejects incoming points immediately
-    const currentWatchId = watchIdRef.current;
-    watchIdRef.current = null;
-
-    if (currentWatchId) {
-      try {
-        await Geolocation.clearWatch({ id: currentWatchId });
-      } catch (error) {
-        console.error('[RecordingContext] Failed to clear GPS watch on discard:', error);
-      }
-    }
-
-    if (elapsedIntervalRef.current) {
-      clearInterval(elapsedIntervalRef.current);
-      elapsedIntervalRef.current = null;
-    }
-
-    if (statsIntervalRef.current) {
-      clearInterval(statsIntervalRef.current);
-      statsIntervalRef.current = null;
-    }
-
-    if (autosaveIntervalRef.current) {
-      clearInterval(autosaveIntervalRef.current);
-      autosaveIntervalRef.current = null;
-    }
-
-    if (notificationIntervalRef.current) {
-      clearInterval(notificationIntervalRef.current);
-      notificationIntervalRef.current = null;
-    }
-
-    if (isNative) {
-      try {
-        await ForegroundService.stopForegroundService();
-      } catch (error) {
-        console.error('[RecordingContext] Failed to stop foreground service on discard:', error);
-      }
-    }
-
-    if (batteryRef.current) {
-      try {
-        batteryRef.current.removeEventListener('levelchange', handleBatteryChange);
-      } catch (error) {
-        console.error('[RecordingContext] Failed to remove battery listener on discard:', error);
-      }
-      batteryRef.current = null;
-    }
-
+  const discardRecording = async () => {
+    if (transitioning.current) return;
+    transition(true);
     try {
-      await deleteTempFile('recording-autosave.json');
-    } catch (error) {
-      // File may not exist
-    }
-
-    setState({
-      isRecording: false,
-      points: [],
-      startTime: null,
-      elapsedSeconds: 0,
-      liveData: null,
-      locationName: null,
-      error: null,
-      gpsAccuracy: null,
-      pointCount: 0,
-    });
-
-    pointsRef.current = [];
-    isTransitioningRef.current = false;
-  };
-
-  const checkForRecovery = async (): Promise<boolean> => {
-    // Don't show recovery dialog if we're already recording
-    if (stateRef.current.isRecording) {
-      return false;
-    }
-
-    try {
-      const { Filesystem, Directory, Encoding } = await import('@capacitor/filesystem');
-      const result = await Filesystem.readFile({
-        path: 'SkiGPXAnalyzer/recording-autosave.json',
-        directory: Directory.Data,
-        encoding: Encoding.UTF8,
-      });
-
-      if (!result.data) return false;
-
-      // Parse autosave data to check graceful pause flag
-      const autosaveData = JSON.parse(result.data as string);
-
-      // H6: If the app was gracefully paused (backgrounded) BUT the save is stale
-      // (phone rebooted, force-stopped after backgrounding), offer recovery anyway.
-      if (autosaveData.isGracefulPause === true) {
-        const ageMs = Date.now() - (autosaveData.timestamp || 0);
-        if (ageMs < GRACEFUL_PAUSE_STALE_MS) {
-          // Recent graceful pause — app just resumed, no recovery needed
-          console.log('[RecordingContext] Autosave found but app was gracefully paused recently, no recovery needed');
-          return false;
-        }
-        // Stale graceful pause — device was likely rebooted or force-stopped
-        console.log('[RecordingContext] Stale graceful-pause autosave found (age: ' + Math.round(ageMs / 1000) + 's), offering recovery');
-        return true;
-      }
-
-      // Otherwise, show recovery (true crash or force quit)
-      console.log('[RecordingContext] Autosave found from interrupted recording, recovery needed');
-      return true;
+      const snapshot = session.current;
+      if (!snapshot) return;
+      await release();
+      await repo.clearRecovery(snapshot.sessionId);
+      reset();
+      setStopResult(null);
     } catch {
-      return false;
-    }
+      setState(prev => ({ ...prev, isRecording: false, error: 'checkpoint' }));
+      if (session.current) {
+        session.current.phase = 'pending-finalization';
+        setStopResult({ status: 'save-failed', data: analyze(session.current), message: 'checkpoint' });
+      }
+    } finally { transition(false); }
   };
-
-  const recoverRecording = async () => {
-    try {
-      const { Filesystem, Directory, Encoding } = await import('@capacitor/filesystem');
-      const result = await Filesystem.readFile({
-        path: 'SkiGPXAnalyzer/recording-autosave.json',
-        directory: Directory.Data,
-        encoding: Encoding.UTF8,
-      });
-
-      const data = JSON.parse(result.data as string);
-
-      // L6: Validate autosave data structure before using it
-      if (!Array.isArray(data.points) || data.points.length === 0) {
-        console.error('[RecordingContext] Autosave data is invalid or empty, cannot recover');
-        await deleteTempFile('recording-autosave.json');
-        return;
-      }
-
-      const recoveredPoints: TrackPoint[] = data.points.map((p: any) => ({
-        ...p,
-        time: new Date(p.time),
-      }));
-
-      pointsRef.current = recoveredPoints;
-      lastLocationTimeRef.current = 0;
-      hasGoodFirstPointRef.current = !!data.locationName;
-
-      // C4: Delete the stale autosave immediately so a second crash in the next
-      //     60s window doesn't replay old data. Periodic autosave creates a fresh one.
-      try {
-        await deleteTempFile('recording-autosave.json');
-      } catch (error) {
-        console.warn('[RecordingContext] Could not delete autosave after recovery:', error);
-      }
-
-      const recoveredStartTime = data.startTime ? new Date(data.startTime) : new Date();
-
-      setState({
-        isRecording: true,
-        points: recoveredPoints,
-        startTime: recoveredStartTime,
-        // M1: Use wall-clock formula to avoid drift (matches startRecording behavior)
-        elapsedSeconds: Math.floor((Date.now() - recoveredStartTime.getTime()) / 1000),
-        liveData: null,
-        locationName: data.locationName || null,
-        error: null,
-        gpsAccuracy: null,
-        pointCount: recoveredPoints.length,
-      });
-
-      // Restart timers
-      elapsedIntervalRef.current = setInterval(() => {
-        // M1: Wall-clock calculation avoids drift
-        setState(prev => ({
-          ...prev,
-          elapsedSeconds: prev.startTime
-            ? Math.floor((Date.now() - prev.startTime.getTime()) / 1000)
-            : prev.elapsedSeconds + 1,
-        }));
-      }, 1000);
-
-      statsIntervalRef.current = setInterval(updateLiveStats, STATS_UPDATE_INTERVAL);
-      autosaveIntervalRef.current = setInterval(autoSave, AUTOSAVE_INTERVAL);
-      notificationIntervalRef.current = setInterval(updateNotification, NOTIFICATION_UPDATE_INTERVAL);
-
-      // Restart GPS watch
-      const watchId = await Geolocation.watchPosition(
-        { enableHighAccuracy: true, timeout: 10000, interval: 1000, minimumUpdateInterval: 1000 },
-        handlePosition
-      );
-      watchIdRef.current = watchId;
-
-      // C3: Battery monitoring was missing in recoverRecording
-      await setupBatteryMonitoring();
-
-      // Restart foreground service
-      if (isNative) {
-        // Ensure notification channel exists
-        try {
-          await ForegroundService.createNotificationChannel({
-            id: 'ski-recording',
-            name: 'GPS Recording',
-            description: 'Notifications for active GPS recording sessions',
-            importance: 2, // IMPORTANCE_LOW - silent, visible in shade
-          });
-        } catch (error) {
-          console.warn('Failed to create notification channel:', error instanceof Error ? error.message : String(error));
-        }
-
-        await ForegroundService.startForegroundService({
-          id: NOTIFICATION_ID,
-          title: '🎿 Recording Active',
-          body: 'Recording resumed',
-          smallIcon: 'ic_notification',
-          notificationChannelId: 'ski-recording',
-          serviceType: ServiceType.Location,
-        });
-      }
-    } catch (error) {
-      console.error('Failed to recover recording:', error instanceof Error ? error.message : String(error));
-
-      // L7: If recovery fails after setState({isRecording:true}), reset to avoid stuck UI
-      setState(prev => {
-        if (prev.isRecording) {
-          return {
-            isRecording: false,
-            points: [],
-            startTime: null,
-            elapsedSeconds: 0,
-            liveData: null,
-            locationName: null,
-            error: 'Recovery failed. Starting fresh.',
-            gpsAccuracy: null,
-            pointCount: 0,
-          };
-        }
-        return prev;
-      });
-
-      // Clean up any partially-started resources
-      if (watchIdRef.current) {
-        try { await Geolocation.clearWatch({ id: watchIdRef.current }); } catch { /* ignore */ }
-        watchIdRef.current = null;
-      }
-      if (elapsedIntervalRef.current) { clearInterval(elapsedIntervalRef.current); elapsedIntervalRef.current = null; }
-      if (statsIntervalRef.current) { clearInterval(statsIntervalRef.current); statsIntervalRef.current = null; }
-      if (autosaveIntervalRef.current) { clearInterval(autosaveIntervalRef.current); autosaveIntervalRef.current = null; }
-      if (notificationIntervalRef.current) { clearInterval(notificationIntervalRef.current); notificationIntervalRef.current = null; }
-      if (isNative) {
-        try { await ForegroundService.stopForegroundService(); } catch { /* ignore */ }
-      }
-      pointsRef.current = [];
-    }
-  };
-
   const clearRecovery = async () => {
-    await deleteTempFile('recording-autosave.json');
+    if (transitioning.current || session.current) return;
+    transition(true);
+    try {
+      const result = await repo.loadRecovery();
+      if (result.status === 'unreadable') throw Error('unreadable');
+      if (result.status === 'available') await repo.clearRecovery(result.checkpoint.sessionId);
+    } finally { transition(false); }
   };
 
   // H1: Signal loss detection — use stateRef.current.error inside callback to avoid
@@ -904,12 +523,14 @@ export function RecordingProvider({ children }: { children: React.ReactNode }) {
 
   const value: RecordingContextValue = {
     ...state,
+    busy, stopResult, retrySaveRecording, pendingFinalization: stopResult?.status === 'save-failed',
     startRecording,
     stopRecording,
     discardRecording,
     checkForRecovery,
     recoverRecording,
     clearRecovery,
+    quarantineInvalid: repo.quarantineInvalid,
   };
 
   return (

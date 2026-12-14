@@ -1,5 +1,6 @@
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { 
+  disposeNetworkMonitor,
   initNetworkMonitor, 
   getNetworkStatus, 
   onNetworkChange 
@@ -18,7 +19,7 @@ vi.mock('@capacitor/network', async () => {
         if (event === 'networkStatusChange') {
           networkStatusCallback = callback;
         }
-        mockAddListener(event, callback);
+        return mockAddListener(event, callback);
       },
     },
   };
@@ -32,6 +33,17 @@ vi.mock('@capacitor/core', async () => {
 });
 
 describe('networkMonitor', () => {
+  afterEach(async () => { await disposeNetworkMonitor(); });
+  it('shares registration and awaits removal', async () => {
+    mockCapacitor.isNativePlatform.mockReturnValue(true);
+    mockGetStatus.mockResolvedValue({ connected: true });
+    const remove = vi.fn();
+    mockAddListener.mockResolvedValue({ remove });
+    await Promise.all([initNetworkMonitor(), initNetworkMonitor()]);
+    expect(mockAddListener).toHaveBeenCalledTimes(1);
+    await disposeNetworkMonitor();
+    expect(remove).toHaveBeenCalledOnce();
+  });
   let mockCapacitor: { isNativePlatform: ReturnType<typeof vi.fn> };
   let onlineListeners: Array<(event: Event) => void> = [];
   let offlineListeners: Array<(event: Event) => void> = [];
@@ -211,6 +223,7 @@ describe('networkMonitor', () => {
       // Trigger offline event
       if (offlineListeners.length > 0) {
         offlineListeners[0](new Event('offline'));
+        expect(getNetworkStatus()).toBe(false);
       }
       
       expect(callback).toHaveBeenCalledWith(false);

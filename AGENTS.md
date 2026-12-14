@@ -12,6 +12,8 @@ This guide equips autonomous coding agents with everything needed to work effect
   - `npm run test:run`: run tests once (CI mode).
   - `npm run test:coverage`: run tests with coverage report.
   - `npm run test:ui`: open Vitest UI for interactive debugging.
+  - `npm run test:reference`: opt-in private GPX benchmark; see README for baseline setup.
+  - `npm run check:capacitor`: validate native config types (also part of build).
   - **Running a single test**: `npm test -- src/path/to/file.test.ts` or `npm test -- --grep "test name"`
 - Android workflow:
   - `npm run build:android`: build web bundle then `cap sync android` (syncs assets + native project).
@@ -35,7 +37,7 @@ This guide equips autonomous coding agents with everything needed to work effect
 - Capacitor config lives in `capacitor.config.ts`. Android build artifacts excluded via `.gitignore`.
 
 ## 3. Execution Environment Expectations
-- Target Node.js >= 16 with npm. Android tooling requires JDK 17+ and Android SDK (API 30+). Confirm actual versions via `README.md` and `ANDROID_SETUP.md` when prepping instructions.
+- Target Node.js >= 22.12 with npm. For Capacitor 8 use JDK 21 and Android SDK 36; see `README.md`.
 - TypeScript strictness: review `tsconfig.json` (implicit: Vite defaults). Do not introduce `any` unless unavoidable; prefer explicit types.
 - Browser environment: design for responsive layout; analytics should remain web-only (`@vercel/analytics` is gated via Capacitor detection).
 - Test environment: Vitest with jsdom, @testing-library/react for component tests, custom mocks in `src/test/mocks/`.
@@ -104,7 +106,7 @@ This guide equips autonomous coding agents with everything needed to work effect
 - Run tests frequently: `npm test -- --run` for quick CI-style check.
 
 ## 6. Repository Workflow
-- Branch naming: the active branch is `preview` (feature branch) tracking PRs against `main`. Follow same workflow when adding features.
+- Use feature branches based on `main`. Check the current branch before editing.
 - Commit messages: short imperative, focused on intent (`Add web analytics integration`).
 - Avoid committing build outputs (`dist/`, Android artifacts). `.gitignore` already excludes `android/`, `ios/`, `.capacitor/`.
 - Run `npm run build` before opening PRs to ensure type safety.
@@ -119,7 +121,7 @@ This guide equips autonomous coding agents with everything needed to work effect
 
 ## 8. Android-Specific Notes
 - After modifying Capacitor plugins or native config (`capacitor.config.ts`), run `npm run build:android` or `npx cap sync android`.
-- Keep `android/` directory excluded from version control; instructions for setup and signing live in `ANDROID_SETUP.md` and `ANDROID_IMPLEMENTATION_SUMMARY.md`.
+- Keep `android/` excluded from version control. Follow the Android setup in `README.md`.
 - Use `initNativeApp()` in `src/utils/nativeInit.ts` for platform bootstrapping (status bar, splash screen, network monitoring). Extend this module when introducing new native concerns.
 - File picker integration relies on `@capawesome/capacitor-file-picker`; ensure proper permission handling when modifying behavior.
 

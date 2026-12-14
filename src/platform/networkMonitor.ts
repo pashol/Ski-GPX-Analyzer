@@ -4,12 +4,34 @@ import { Capacitor } from '@capacitor/core';
 let isOnline = true;
 let listeners: Array<(online: boolean) => void> = [];
 
-export async function initNetworkMonitor() {
+let startup: Promise<void> | undefined;
+let remove: (() => Promise<void>) | undefined;
+export function initNetworkMonitor() {
+  return startup ??= register().catch(error => {
+    startup = undefined;
+    throw error;
+  });
+}
+
+export async function disposeNetworkMonitor() {
+  await startup;
+  await remove?.();
+  remove = undefined;
+  startup = undefined;
+}
+
+async function register() {
   if (!Capacitor.isNativePlatform()) {
     // Use browser API on web
     isOnline = navigator.onLine;
-    window.addEventListener('online', () => notifyListeners(true));
-    window.addEventListener('offline', () => notifyListeners(false));
+    const online = () => notifyListeners(true);
+    const offline = () => notifyListeners(false);
+    window.addEventListener('online', online);
+    window.addEventListener('offline', offline);
+    remove = async () => {
+      window.removeEventListener('online', online);
+      window.removeEventListener('offline', offline);
+    };
     return;
   }
 
@@ -17,10 +39,8 @@ export async function initNetworkMonitor() {
   const status = await Network.getStatus();
   isOnline = status.connected;
 
-  Network.addListener('networkStatusChange', (status) => {
-    isOnline = status.connected;
-    notifyListeners(isOnline);
-  });
+  const handle = await Network.addListener('networkStatusChange', status => notifyListeners(status.connected));
+  remove = () => handle.remove();
 }
 
 export function getNetworkStatus(): boolean {
@@ -35,5 +55,6 @@ export function onNetworkChange(callback: (online: boolean) => void) {
 }
 
 function notifyListeners(online: boolean) {
+  isOnline = online;
   listeners.forEach(listener => listener(online));
 }

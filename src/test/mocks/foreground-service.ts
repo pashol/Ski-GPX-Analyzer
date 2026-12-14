@@ -18,6 +18,7 @@ export interface ForegroundServiceOptions {
 }
 
 export class ForegroundServiceMock {
+  async createNotificationChannel() {}
   isRunning = false;
   currentOptions: ForegroundServiceOptions | null = null;
   permissionGranted = true;

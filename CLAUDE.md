@@ -27,9 +27,9 @@ Correct build process:
 3. `cd android && ./gradlew assembleDebug` (or `assembleRelease`) — build APK
 4. APK output: `android/app/build/outputs/apk/debug/app-debug.apk`
 
-See `ANDROID_SETUP.md` for detailed Android build instructions.
+See `README.md` for Android setup. Use Node 22.12+; `npm run check:capacitor` checks config types.
 
-No test framework is configured.
+Use `npm run test:run` (Vitest/jsdom). `npm run test:reference` is opt-in for private GPX files only.
 
 ## Architecture Overview
 
@@ -51,11 +51,10 @@ This is a **React 18 + TypeScript + Vite + Capacitor** application for analyzing
    - `GPXStats`: Aggregated statistics (distance, speed, elevation, duration)
    - `Run[]`: Automatically detected ski runs (descending segments)
 
-2. **Run Detection Algorithm**: Uses window-based descent detection with:
-   - 5-point speed smoothing
-   - 20-point trend window for descent identification
-   - Minimum 30m vertical drop and 60s duration thresholds
-   - Gap combination logic (up to 120s gaps, 50m ascent tolerance)
+2. **Run Detection** (`src/utils/skiAnalysis.ts`): shared GPX/FIT/live analysis with gap filtering,
+   time and distance windows, climb-based run separation and active-time ski speed.
+   `RecordingContext` uses `src/platform/recordingRepository.ts` for serialized private checkpoints,
+   recovery and durable session JSON. Public export follows local save.
 
 3. **State Management**: Single `App.tsx` component manages:
    - `gpxData`: Parsed GPX data
@@ -86,7 +85,7 @@ This is a **React 18 + TypeScript + Vite + Capacitor** application for analyzing
 - **Run Popup**: Transparent wide hit-polyline per run (only created for the active run when one is selected); shows speed, elevation, heart rate, and distance from run start; uses `window.__onRunSelect` / `window.__mapRuns` globals for the "View details →" button since Leaflet popups are plain HTML strings
 - **Distance Calculation**: Haversine formula (local copy in `MapView.tsx`)
 
-### Capacitor Integration (`src/utils/`)
+### Capacitor Integration (`src/platform/`)
 
 - `nativeInit.ts`: Initializes status bar, splash screen, network monitoring
 - `filePicker.ts`: Native file picker abstraction

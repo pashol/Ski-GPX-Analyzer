@@ -24,6 +24,17 @@ describe('FloatingRecordButton', () => {
   });
 
   describe('Rendering', () => {
+    it('switches from start to stop when recording begins', () => {
+      const stop = vi.fn();
+      const { rerender } = render(<FloatingRecordButton onClick={mockOnClick} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Start Recording' }));
+      rerender(<FloatingRecordButton onClick={stop} isRecording />);
+      expect(screen.queryByRole('button', { name: 'Start Recording' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Stop Recording' }));
+      expect(mockOnClick).toHaveBeenCalledTimes(1);
+      expect(stop).toHaveBeenCalledTimes(1);
+    });
+
     it('should render floating button', () => {
       render(<FloatingRecordButton onClick={mockOnClick} />);
       

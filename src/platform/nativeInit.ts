@@ -3,23 +3,21 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { Capacitor } from '@capacitor/core';
 import { initNetworkMonitor } from './networkMonitor';
 
-export async function initNativeApp() {
-  if (!Capacitor.isNativePlatform()) {
-    return; // Web only - skip native initialization
-  }
+let startup: Promise<void> | undefined;
+export function initNativeApp() {
+  return startup ??= initialize().finally(() => { startup = undefined; });
+}
 
-  try {
-    // Configure status bar
-    await StatusBar.setStyle({ style: Style.Dark });
-    await StatusBar.setBackgroundColor({ color: '#1a1a2e' });
-
-    // Initialize network monitoring
-    await initNetworkMonitor();
-
-    // Hide splash screen after initialization
-    await SplashScreen.hide();
-  } catch (error) {
-    console.error('Native initialization error:', error instanceof Error ? error.message : String(error));
-    // Don't throw - app should still work
+async function initialize() {
+  const tasks = Capacitor.isNativePlatform() ? [
+    () => StatusBar.setStyle({ style: Style.Dark }),
+    () => StatusBar.setBackgroundColor({ color: '#1a1a2e' }),
+    initNetworkMonitor,
+    () => SplashScreen.hide(),
+  ] : [initNetworkMonitor];
+  for (const task of tasks) {
+    try { await task(); } catch (error) {
+      console.error('Native initialization error:', error instanceof Error ? error.message : String(error));
+    }
   }
 }

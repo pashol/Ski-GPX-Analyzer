@@ -70,6 +70,14 @@ export function HamburgerMenu({ onOpenFile }: HamburgerMenuProps) {
 
           <div className="menu-divider"></div>
 
+          <label className="menu-item">
+            <input
+              type="checkbox"
+              defaultChecked={localStorage.getItem('approximate-place') === 'yes'}
+              onChange={event => localStorage.setItem('approximate-place', event.target.checked ? 'yes' : 'no')}
+            />
+            {t('recording.placeLookup')}
+          </label>
           {/* Languages */}
           {SUPPORTED_LANGUAGES.map((lang) => (
             <button

@@ -228,3 +228,18 @@
     justify-content: center;
   }
 }
+.save-status {
+  position: sticky;
+  top: 0;
+  z-index: 1001;
+  padding: 0.8rem;
+  background: #182748;
+  color: white;
+  text-align: center;
+}
+
+.save-status button {
+  margin: 0.4rem;
+  padding: 0.7rem;
+  border-radius: 8px;
+}

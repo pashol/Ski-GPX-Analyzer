@@ -72,14 +72,13 @@ A cross-platform application for analyzing ski adventures using GPX and FIT file
 ### Prerequisites
 
 **For Web Development:**
-- Node.js (v16+) and npm
+- Node.js 22.12+ and npm
 - A modern web browser
 
 **For Android Development:**
-- Node.js (v16+) and npm
+- Node.js 22.12+ and npm
 - Android Studio
-- JDK 17+ (or use Android Studio's built-in JDK)
-- Android SDK (API 30+)
+- JDK 21 and Android SDK for Capacitor 8 (compile SDK 36)
 
 ### Web Development
 
@@ -99,9 +98,37 @@ npm run preview
 
 The web app will be available at `http://localhost:5173` during development.
 
+### Testing and metrics
+
+Run `npm ci`, `npm run test:run` and `npm run build`. The build also checks the Capacitor configuration.
+Put private GPX examples in the ignored `testfiles/` folder. Run `REFERENCE_MODE=baseline npm run test:reference`
+once before changing the engine, then `npm run test:reference` to compare. Set `REFERENCE_DIR` for a separate
+private folder. Never publish the recordings or reports. A baseline is a comparison, not ground truth.
+
+Overall speed includes elapsed stops. Ski speed uses distance and active time within descents.
+A sustained climb separates descents; a stationary pause alone does not. Rejected fixes, explicit
+segment boundaries and long gaps do not contribute travel. Device speed is preferred when present.
+
+### Recording and recovery
+
+On Android, recording checkpoints are stored under `Directory.Data/SkiGPXAnalyzer/checkpoints/`.
+The two most recent readable generations are retained per active recording. On startup, resume or
+discard an interrupted recording, including older autosaves. Stop saves a private JSON session in
+`sessions/` before producing GPX in `tracks/` and attempting a public Documents export.
+The latest saved session can reopen without Preferences. A failed public export leaves the private
+copy intact. If the local save fails, keep the app open and retry or explicitly discard the recording.
+Removing app data also removes private sessions. Approximate place lookup via OpenStreetMap is opt-in.
+
+JavaScript requests a checkpoint every minute and when backgrounded. Android may suspend JS;
+verify screen-off GPS continuity, permission denial, process restart, low storage and export failures
+on a device before relying on a full-day recording.
+
 ### Android Development
 
 ```bash
+# Only on a fresh checkout without an android/ project:
+npm run cap:add
+
 # Build web assets and sync to Android
 npm run build:android
 
@@ -112,7 +139,8 @@ npm run android:dev
 npm run android:studio
 ```
 
-For detailed Android setup, build configuration, and release instructions, see [ANDROID_SETUP.md](./ANDROID_SETUP.md).
+The generated Android project is ignored. Restore any custom manifest permissions, foreground
+location service configuration, notification icon and file intent filters before device testing.
 
 ## Deployment
 
@@ -144,7 +172,7 @@ The `npm run build` command produces a `dist/` folder ready for deployment to:
 - Build and run on device: `npm run android:dev`
 - Or open in Android Studio: `npm run android:studio`
 
-See [ANDROID_SETUP.md](./ANDROID_SETUP.md) for complete release build instructions, including keystore setup and signing.
+Configure release signing in Android Studio or Gradle, keeping keystores outside the repository.
 
 ## License
 

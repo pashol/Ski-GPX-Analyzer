@@ -1,5 +1,9 @@
 // Mock declarations must be at the top before any imports
 import { vi } from 'vitest';
+import { capacitorAppMock } from '../test/mocks/capacitorApp';
+import { recordingRepository as repo } from '../platform/recordingRepository';
+import * as saver from '../platform/fileSaver';
+vi.mock('@capacitor/app', async () => ({ App: (await import('../test/mocks/capacitorApp')).capacitorAppMock }));
 
 // Mock Capacitor modules before importing the context
 vi.mock('@/utils/reverseGeocode', () => ({
@@ -64,12 +68,100 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 
 describe('RecordingContext', () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
+    capacitorAppMock.reset();
     resetAllMocks();
+    mockCapacitor.isNativePlatform.mockReturnValue(false);
     vi.useFakeTimers({ shouldAdvanceTime: true });
   });
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  function fix(timestamp: number) {
+    geolocationMock.setPosition({ coords: { latitude: 45, longitude: 7, altitude: 900, accuracy: 8,
+      speed: 10, altitudeAccuracy: null, heading: null }, timestamp });
+    geolocationMock.emitPosition();
+  }
+
+  it('keeps saving after background and drains pending saves on discard', async () => {
+    mockCapacitor.isNativePlatform.mockReturnValue(true);
+    const { result, unmount } = renderHook(() => useRecording(), { wrapper });
+    await act(async () => { await result.current.startRecording(); fix(10000); });
+    await act(async () => { await capacitorAppMock.emitState(false); fix(12000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(await repo.loadRecovery()).toMatchObject({ checkpoint: { sequence: 2, points: [{ accuracy: 8 }, { gpsSpeed: 36 }] } });
+    await act(async () => { await Promise.all([capacitorAppMock.emitState(false), result.current.discardRecording()]); });
+    expect(await repo.loadRecovery()).toEqual({ status: 'none' });
+    unmount();
+    expect(capacitorAppMock.listenerCount()).toBe(0);
+  });
+
+  it('does not delete recovery on failed or repeated resume', async () => {
+    mockCapacitor.isNativePlatform.mockReturnValue(true);
+    await filesystemMock.writeFile({ path: 'SkiGPXAnalyzer/recording-autosave.json', directory: Directory.Data,
+      data: JSON.stringify({ isGracefulPause: true, timestamp: Date.now(), points: [{ lat: 45, lon: 7, ele: 100, time: new Date() }] }) });
+    const { result } = renderHook(() => useRecording(), { wrapper });
+    await act(async () => {
+      expect(await result.current.checkForRecovery()).toBe(true);
+      expect(await result.current.startRecording()).toBe(false);
+      vi.spyOn(foregroundServiceMock, 'startForegroundService').mockRejectedValueOnce(Error('service'));
+      expect(await result.current.recoverRecording()).toMatchObject({ status: 'failed' });
+      const watch = vi.spyOn(geolocationMock, 'watchPosition').mockRejectedValueOnce(Error('watch'));
+      expect(await result.current.recoverRecording()).toMatchObject({ status: 'failed' });
+      await Promise.all([result.current.recoverRecording(), result.current.recoverRecording()]);
+      expect(watch).toHaveBeenCalledTimes(2);
+      expect(await repo.loadRecovery()).toMatchObject({ status: 'available' });
+      geolocationMock.emitError();
+    });
+    expect(result.current.error).toContain('GPS');
+  });
+
+  it('rolls back a watch that reports failure before returning its id', async () => {
+    const { result } = renderHook(() => useRecording(), { wrapper });
+    await filesystemMock.writeFile({ path: 'SkiGPXAnalyzer/recording-autosave.json', directory: Directory.Data,
+      data: JSON.stringify({ points: [{ lat: 45, lon: 7, ele: 1000, time: new Date() }] }) });
+    const clear = vi.spyOn(geolocationMock, 'clearWatch');
+    vi.spyOn(geolocationMock, 'watchPosition').mockImplementationOnce(async (_, cb) => {
+      cb(null, Error('GPS'));
+      return 'failed-watch';
+    });
+    await act(async () => { expect(await result.current.recoverRecording()).toMatchObject({ status: 'failed' }); });
+    expect(clear).toHaveBeenCalledWith({ id: 'failed-watch' });
+    expect(result.current.isRecording).toBe(false);
+    expect(await repo.loadRecovery()).toMatchObject({ status: 'available' });
+  });
+
+  it('rejects missing precise permission and returns empty without fixes', async () => {
+    mockCapacitor.isNativePlatform.mockReturnValue(true);
+    const { result } = renderHook(() => useRecording(), { wrapper });
+    await act(async () => {
+      vi.spyOn(geolocationMock, 'requestPermissions').mockResolvedValueOnce({ location: 'denied' });
+      expect(await result.current.startRecording()).toBe(false);
+      expect(await result.current.startRecording()).toBe(true);
+      expect(await result.current.stopRecording()).toEqual({ status: 'empty' });
+    });
+  });
+
+  it('blocks replacement until retry and preserves private data after export failure', async () => {
+    const { result } = renderHook(() => useRecording(), { wrapper });
+    const finalize = vi.spyOn(repo, 'finalize').mockRejectedValueOnce(Error('full'));
+    const publish = vi.spyOn(saver, 'saveGPXFile').mockRejectedValueOnce(Error('denied'));
+    await act(async () => { await result.current.startRecording(); fix(10000); fix(12000); });
+    await act(async () => { expect(await result.current.stopRecording()).toMatchObject({ status: 'save-failed' }); });
+    expect(result.current.pendingFinalization).toBe(true);
+    expect(result.current.isRecording).toBe(false);
+    expect(await repo.loadRecovery()).toMatchObject({ checkpoint: { phase: 'pending-finalization' } });
+    await act(async () => {
+      expect(await result.current.startRecording()).toBe(false);
+      const outcome = await result.current.retrySaveRecording();
+      if (outcome.status !== 'saved') throw Error('Not saved');
+      expect(outcome.exportStatus).toBe('failed');
+      expect(outcome.saved.sessionId).toBe(finalize.mock.calls[0][0].sessionId);
+      expect((await repo.readSaved(outcome.saved)).points).toHaveLength(2);
+      expect(finalize.mock.invocationCallOrder[1]).toBeLessThan(publish.mock.invocationCallOrder[0]);
+    });
   });
 
   describe('Initial State', () => {
@@ -245,13 +337,14 @@ describe('RecordingContext', () => {
       });
       await act(async () => { await vi.advanceTimersByTimeAsync(61000); });
       const files = filesystemMock.getStoredFiles();
-      const autosaveFiles = Array.from(files.keys()).filter(key => key.includes('recording-autosave'));
+      const autosaveFiles = Array.from(files.keys()).filter(key => key.includes('checkpoints/') && key.endsWith('.json'));
       expect(autosaveFiles.length).toBeGreaterThan(0);
     });
   });
 
   describe('Battery Monitoring', () => {
     it('should stop recording on critical battery', async () => {
+      batteryMock.setCharging(false);
       const { result } = renderHook(() => useRecording(), { wrapper });
       await act(async () => { await result.current.startRecording(); });
       await act(async () => {
@@ -267,6 +360,7 @@ describe('RecordingContext', () => {
     });
 
     it('should auto-save on low battery', async () => {
+      batteryMock.setCharging(false);
       const { result } = renderHook(() => useRecording(), { wrapper });
       await act(async () => { await result.current.startRecording(); });
       await act(async () => {

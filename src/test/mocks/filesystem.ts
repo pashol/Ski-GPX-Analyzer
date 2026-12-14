@@ -14,6 +14,18 @@ export enum Encoding {
 }
 
 export class FilesystemMock {
+  async rename(o: { from: string; to: string; directory?: Directory; toDirectory?: Directory }) {
+    const key = `${o.directory}/${o.from}`;
+    const file = this.files.get(key);
+    const directory = o.toDirectory ?? o.directory;
+    if (!file || !directory) throw new Error('Invalid rename source');
+    this.files.set(`${directory}/${o.to}`, { ...file, directory });
+    this.files.delete(key);
+  }
+
+  async getUri(o: { directory: Directory; path: string }) {
+    return { uri: `file:///mock/${o.directory}/${o.path}` };
+  }
   private files = new Map<string, { data: string; directory: Directory }>();
 
   async writeFile(options: {
@@ -60,11 +72,15 @@ export class FilesystemMock {
   async readdir(options: {
     path: string;
     directory: Directory;
-  }): Promise<{ files: string[] }> {
-    const prefix = `${options.directory}/${options.path}`;
-    const files = Array.from(this.files.keys())
+  }) {
+    const prefix = `${options.directory}/${options.path}/`;
+    const names = Array.from(this.files.keys())
       .filter(key => key.startsWith(prefix))
-      .map(key => key.replace(prefix + '/', ''));
+      .map(key => key.slice(prefix.length).split('/')[0]);
+    const files = [...new Set(names)].map(name => ({
+      name, type: this.files.has(prefix + name) ? 'file' : 'directory',
+      size: this.files.get(prefix + name)?.data.length ?? 0, mtime: 0, uri: `file:///mock/${prefix}${name}`,
+    }));
     return { files };
   }
 

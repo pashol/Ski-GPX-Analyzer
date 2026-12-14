@@ -16,6 +16,7 @@ interface FitRecordAny {
   heart_rate?: number;
   speed?: number;
   enhanced_speed?: number;
+  gps_accuracy?: number;
   [key: string]: unknown;
 }
 
@@ -46,9 +47,6 @@ export async function parseFIT(arrayBuffer: ArrayBuffer): Promise<GPXData> {
           reject(new Error('No data returned from FIT parser'));
           return;
         }
-
-        // Debug: log available keys to understand data structure
-        console.log('FIT data keys:', Object.keys(data));
 
         // Find records - they might be under different property names
         let records: FitRecordAny[] = [];
@@ -82,7 +80,6 @@ export async function parseFIT(arrayBuffer: ArrayBuffer): Promise<GPXData> {
               // Check if this array contains GPS data
               const firstItem = value[0] as Record<string, unknown>;
               if (firstItem && ('position_lat' in firstItem || 'position_long' in firstItem)) {
-                console.log(`Found GPS records in '${key}'`);
                 records = value as FitRecordAny[];
                 break;
               }
@@ -91,12 +88,10 @@ export async function parseFIT(arrayBuffer: ArrayBuffer): Promise<GPXData> {
         }
 
         if (records.length === 0) {
-          console.log('Full FIT data structure:', JSON.stringify(data, null, 2).slice(0, 2000));
-          reject(new Error('No GPS records found in FIT file. Check console for data structure.'));
+          reject(new Error('No GPS records found in FIT file.'));
           return;
         }
 
-        console.log(`Found ${records.length} records`);
 
         // Convert FIT records to TrackPoints
         const points: TrackPoint[] = [];
@@ -141,12 +136,15 @@ export async function parseFIT(arrayBuffer: ArrayBuffer): Promise<GPXData> {
           // Get heart rate
           const heartRate = record.heart_rate && record.heart_rate > 0 ? record.heart_rate : undefined;
 
+          const gpsSpeed = record.enhanced_speed ?? record.speed;
           points.push({
             lat,
             lon,
             ele,
             time,
             heartRate,
+            gpsSpeed: gpsSpeed !== undefined && Number.isFinite(gpsSpeed) && gpsSpeed >= 0 ? gpsSpeed : undefined,
+            accuracy: record.gps_accuracy,
           });
         }
 
@@ -155,7 +153,6 @@ export async function parseFIT(arrayBuffer: ArrayBuffer): Promise<GPXData> {
           return;
         }
 
-        console.log(`Extracted ${points.length} GPS points`);
 
         // Sort points by timestamp
         points.sort((a, b) => a.time.getTime() - b.time.getTime());

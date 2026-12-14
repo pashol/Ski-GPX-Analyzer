@@ -176,7 +176,7 @@ describe('AnalysisView', () => {
       const data = createMockGPXData();
       render(<AnalysisView data={data} />);
       
-      expect(screen.getByText('Speed Distribution')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Speed Distribution$/ })).toBeInTheDocument();
     });
 
     it('should display speed buckets for metric units', () => {
@@ -194,7 +194,7 @@ describe('AnalysisView', () => {
       const data = createMockGPXData();
       render(<AnalysisView data={data} />);
       
-      expect(screen.getByText('Time Distribution')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Time Distribution$/ })).toBeInTheDocument();
     });
 
     it('should show moving time', () => {
@@ -231,7 +231,7 @@ describe('AnalysisView', () => {
       const data = createMockGPXData();
       render(<AnalysisView data={data} />);
       
-      expect(screen.getByText('Elevation Analysis')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Elevation Analysis$/ })).toBeInTheDocument();
     });
 
     it('should show average elevation', () => {
@@ -261,7 +261,7 @@ describe('AnalysisView', () => {
       const data = createMockGPXData();
       render(<AnalysisView data={data} />);
       
-      expect(screen.getByText('Run Analysis')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Run Analysis$/ })).toBeInTheDocument();
     });
 
     it('should show total runs count', () => {
@@ -306,7 +306,7 @@ describe('AnalysisView', () => {
       const data = createMockGPXData();
       render(<AnalysisView data={data} />);
       
-      expect(screen.getByText('Heart Rate Zones')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Heart Rate Zones$/ })).toBeInTheDocument();
     });
 
     it('should display all heart rate zones', () => {
@@ -342,7 +342,7 @@ describe('AnalysisView', () => {
       });
       render(<AnalysisView data={data} />);
       
-      expect(screen.queryByText('Heart Rate Zones')).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /Heart Rate Zones$/ })).not.toBeInTheDocument();
     });
   });
 

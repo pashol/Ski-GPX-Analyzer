@@ -112,6 +112,8 @@
     }
   },
   "analysis": {
+    "movingSpeed": "Moyenne en mouvement",
+    "overallSpeed": "Moyenne totale",
     "title": "Analyse des Performances",
     "score": "Score",
     "speedDistribution": "Distribution des Vitesses",
@@ -220,6 +222,17 @@
     "bpm": "bpm"
   },
   "recording": {
+    "saving": "Enregistrement…",
+    "savedLocally": "Enregistré sur cet appareil.",
+    "saveFailed": "Échec de la sauvegarde. Gardez l’application ouverte et réessayez.",
+    "retrySave": "Réessayer",
+    "exportFailed": "Sauvegarde locale réussie. Échec de l’export GPX public.",
+    "checkpointFailed": "Échec de la sauvegarde. Gardez l’application ouverte.",
+    "unreadable": "Stockage illisible.",
+    "confirmDiscard": "Supprimer définitivement cet enregistrement non sauvegardé ?",
+    "signal": "Signal GPS indisponible.",
+    "battery": "Batterie faible. Sauvegarde en cours.",
+    "placeLookup": "Partager le point de départ approximatif avec OpenStreetMap pour identifier le lieu",
     "recording": "Enregistrement",
     "startRecording": "Démarrer l'enregistrement",
     "stopRecording": "Arrêter l'enregistrement",
@@ -246,6 +259,8 @@
     "continueSession": "Reprendre la session"
   },
   "recovery": {
+    "quarantine": "Isoler les sauvegardes endommagées sans les supprimer ?",
+    "resumeFailed": "Échec de la récupération. Réessayez.",
     "title": "Récupérer l'enregistrement ?",
     "description": "Un enregistrement a été interrompu. Souhaitez-vous reprendre ou supprimer ?",
     "resume": "Reprendre l'enregistrement",

@@ -38,7 +38,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 describe('UnitsContext', () => {
   beforeEach(() => {
     mockGetItem.mockReset();
-    mockSetItem.mockReset();
+    mockSetItem.mockReset().mockResolvedValue(undefined);
   });
 
   afterEach(() => {

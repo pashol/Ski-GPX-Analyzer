@@ -43,6 +43,7 @@ describe('permissions', () => {
   let mockCapacitor: { isNativePlatform: ReturnType<typeof vi.fn> };
 
   beforeEach(async () => {
+    vi.restoreAllMocks();
     vi.clearAllMocks();
     geolocationMock.reset();
     foregroundServiceMock.reset();
@@ -86,7 +87,7 @@ describe('permissions', () => {
       consoleSpy.mockRestore();
     });
 
-    it('should return denied when background location is not granted on second request', async () => {
+    it('does not request foreground twice to simulate background permission', async () => {
       mockCapacitor.isNativePlatform.mockReturnValue(true);
       vi.spyOn(geolocationMock, 'checkPermissions')
         .mockResolvedValueOnce({ location: 'prompt' })
@@ -96,7 +97,8 @@ describe('permissions', () => {
         .mockResolvedValueOnce({ location: 'denied' }); // Second call for background
 
       const result = await requestLocationPermissions();
-      expect(result).toBe('denied');
+      expect(result).toBe('granted');
+      expect(geolocationMock.requestPermissions).toHaveBeenCalledTimes(1);
     });
 
     it('should return notification_denied when notification permission is denied', async () => {

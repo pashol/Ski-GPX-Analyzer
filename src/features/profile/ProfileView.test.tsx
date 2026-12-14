@@ -274,6 +274,7 @@ describe('ProfileView', () => {
       const svg = container.querySelector('svg');
       
       // Simulate drag to zoom
+      vi.spyOn(svg!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 400));
       fireEvent.mouseDown(svg!, { clientX: 100 });
       fireEvent.mouseMove(svg!, { clientX: 300 });
       fireEvent.mouseUp(svg!);
@@ -287,6 +288,7 @@ describe('ProfileView', () => {
       
       // First zoom
       const svg = container.querySelector('svg');
+      vi.spyOn(svg!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 400));
       fireEvent.mouseDown(svg!, { clientX: 100 });
       fireEvent.mouseMove(svg!, { clientX: 300 });
       fireEvent.mouseUp(svg!);
@@ -354,7 +356,7 @@ describe('ProfileView', () => {
       const speedToggle = screen.getByLabelText('Show Speed');
       fireEvent.click(speedToggle);
       
-      expect(screen.getByText(/Speed/)).toBeInTheDocument();
+      expect(screen.getByText('Speed (Low → High)')).toBeInTheDocument();
     });
 
     it('should show runs count in legend', () => {

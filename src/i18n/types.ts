@@ -47,6 +47,17 @@ export interface Translations {
     featureRunsDesc: string;
   };
   recording: {
+    saving: string;
+    savedLocally: string;
+    saveFailed: string;
+    retrySave: string;
+    exportFailed: string;
+    checkpointFailed: string;
+    unreadable: string;
+    confirmDiscard: string;
+    signal: string;
+    battery: string;
+    placeLookup: string;
     recording: string;
     startRecording: string;
     stopRecording: string;
@@ -78,6 +89,8 @@ export interface Translations {
     supportMe: string;
   };
   recovery: {
+    quarantine: string;
+    resumeFailed: string;
     title: string;
     description: string;
     resume: string;
@@ -164,6 +177,8 @@ export interface Translations {
     score: string;
     speedDistribution: string;
     timeDistribution: string;
+    movingSpeed: string;
+    overallSpeed: string;
     movingTime: string;
     stationaryTime: string;
     ascending: string;

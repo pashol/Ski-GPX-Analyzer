@@ -147,7 +147,7 @@ describe('TrackView', () => {
       render(<TrackView data={null} onRunSelect={mockOnRunSelect} />);
       
       expect(screen.queryByText('MAX SPEED')).not.toBeInTheDocument();
-      expect(screen.queryByText('SKI DISTANCE')).not.toBeInTheDocument();
+      expect(screen.queryByText(/SKI DISTANCE$/)).not.toBeInTheDocument();
     });
   });
 
@@ -158,15 +158,16 @@ describe('TrackView', () => {
       
       expect(screen.getByText('Test Track')).toBeInTheDocument();
       expect(screen.getByText('MAX SPEED')).toBeInTheDocument();
-      expect(screen.getByText('SKI DISTANCE')).toBeInTheDocument();
+      expect(screen.getByText(/SKI DISTANCE$/)).toBeInTheDocument();
     });
 
     it('should display correct speed values', () => {
       const data = createMockGPXData();
       render(<TrackView data={data} onRunSelect={mockOnRunSelect} />);
       
-      expect(mockFormatSpeed).toHaveBeenCalledWith(30, 1);
-      expect(mockFormatSpeed).toHaveBeenCalledWith(28, 1);
+      const card = screen.getByText(/MAX SPEED$/, { selector: '.big-stat-label' }).parentElement;
+      expect(card).toHaveTextContent('30.0');
+      expect(card).toHaveTextContent('28.0');
     });
 
     it('should display correct distance values', () => {
@@ -181,7 +182,7 @@ describe('TrackView', () => {
       const data = createMockGPXData();
       render(<TrackView data={data} onRunSelect={mockOnRunSelect} />);
       
-      expect(screen.getByText('RUNS')).toBeInTheDocument();
+      expect(screen.getByText(/RUNS$/).parentElement).toHaveTextContent('1');
     });
 
     it('should display heart rate when available', () => {
@@ -250,7 +251,7 @@ describe('TrackView', () => {
       const data = createMockGPXData();
       render(<TrackView data={data} onRunSelect={mockOnRunSelect} />);
       
-      expect(screen.getByText('Ski Runs')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /Ski Runs \(1\)$/ })).toBeInTheDocument();
       expect(screen.getByText('Run 1')).toBeInTheDocument();
     });
 
@@ -269,9 +270,9 @@ describe('TrackView', () => {
       render(<TrackView data={data} onRunSelect={mockOnRunSelect} />);
       
       const runCard = screen.getByText('Run 1').closest('.run-card');
-      fireEvent.keyPress(runCard!, { key: 'Enter' });
+      fireEvent.keyPress(runCard!, { key: 'Enter', charCode: 13 });
       
-      expect(mockOnRunSelect).toHaveBeenCalled();
+      expect(mockOnRunSelect).toHaveBeenCalledWith(data.runs[0]);
     });
 
     it('should not show runs hint during recording', () => {

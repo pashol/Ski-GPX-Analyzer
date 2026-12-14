@@ -5,12 +5,10 @@ const APP_FOLDER = 'SkiGPXAnalyzer';
 
 export async function saveGPXFile(gpxContent: string, fileName: string): Promise<string> {
   try {
-    // On Android with MANAGE_EXTERNAL_STORAGE permission, try to save to public Documents
-    // Otherwise fall back to app-private Documents
+    // Optional public export, separate from the authoritative private session.
     const isAndroid = Capacitor.getPlatform() === 'android';
     const targetDirectory = isAndroid ? Directory.ExternalStorage : Directory.Documents;
-    const publicPath = isAndroid ? `Documents/${APP_FOLDER}/${fileName}` : `${APP_FOLDER}/${fileName}`;
-    const savePath = isAndroid ? publicPath : `${APP_FOLDER}/${fileName}`;
+    const savePath = isAndroid ? `Documents/${APP_FOLDER}/${fileName}` : `${APP_FOLDER}/${fileName}`;
 
     // Ensure subfolder exists
     try {
@@ -43,7 +41,12 @@ export async function saveGPXFile(gpxContent: string, fileName: string): Promise
   }
 }
 
+function validatePath(path: string) {
+  if (!path.split('/').every(part => /^[\w-][\w.-]*$/.test(part))) throw new Error('Invalid private path');
+}
+
 export async function readTempFile(fileName: string): Promise<string | null> {
+  validatePath(fileName);
   try {
     const result = await Filesystem.readFile({
       path: `${APP_FOLDER}/${fileName}`,
@@ -59,12 +62,13 @@ export async function readTempFile(fileName: string): Promise<string | null> {
 // C5: Atomic autosave write — write to a .tmp file first, then rename to the real
 //     file. If the app crashes mid-write, the real file remains intact (previous save).
 export async function writeTempFile(fileName: string, content: string): Promise<void> {
+  validatePath(fileName);
   const tmpFileName = `${fileName}.tmp`;
 
   // Ensure directory exists
   try {
     await Filesystem.mkdir({
-      path: APP_FOLDER,
+      path: `${APP_FOLDER}/${fileName}`.split('/').slice(0, -1).join('/'),
       directory: Directory.Data,
       recursive: true,
     });
@@ -84,11 +88,13 @@ export async function writeTempFile(fileName: string, content: string): Promise<
   await Filesystem.rename({
     from: `${APP_FOLDER}/${tmpFileName}`,
     to: `${APP_FOLDER}/${fileName}`,
+    directory: Directory.Data,
     toDirectory: Directory.Data,
   });
 }
 
 export async function deleteTempFile(fileName: string): Promise<void> {
+  validatePath(fileName);
   try {
     await Filesystem.deleteFile({
       path: `${APP_FOLDER}/${fileName}`,

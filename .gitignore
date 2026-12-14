@@ -52,3 +52,4 @@ build-release.ps1
 
 ANDROID_SETUP.md
 ANDROID_IMPLEMENTATION_SUMMARY.md
+/testfiles/

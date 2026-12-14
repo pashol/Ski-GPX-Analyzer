@@ -3,11 +3,13 @@ import './RecoveryPrompt.css';
 import { useTranslation } from '../i18n';
 
 interface RecoveryPromptProps {
+  busy?: boolean;
+  failed?: boolean;
   onResume: () => void;
   onDiscard: () => void;
 }
 
-export function RecoveryPrompt({ onResume, onDiscard }: RecoveryPromptProps) {
+export function RecoveryPrompt({ onResume, onDiscard, busy, failed }: RecoveryPromptProps) {
   const { t } = useTranslation();
 
   return (
@@ -17,11 +19,12 @@ export function RecoveryPrompt({ onResume, onDiscard }: RecoveryPromptProps) {
         <h2>{t('recovery.title')}</h2>
         <p>{t('recovery.description')}</p>
         
+        {failed && <p role="alert">{t('recovery.resumeFailed')}</p>}
         <div className="recovery-actions">
-          <button className="recovery-resume" onClick={onResume}>
+          <button disabled={busy} className="recovery-resume" onClick={onResume}>
             {t('recovery.resume')}
           </button>
-          <button className="recovery-discard" onClick={onDiscard}>
+          <button disabled={busy} className="recovery-discard" onClick={onDiscard}>
             {t('recovery.discard')}
           </button>
         </div>

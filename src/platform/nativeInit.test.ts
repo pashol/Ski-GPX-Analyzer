@@ -77,10 +77,12 @@ describe('nativeInit', () => {
     });
 
     it('should not throw when status bar setStyle fails', async () => {
+      const { initNetworkMonitor } = await import('./networkMonitor');
       mockSetStyle.mockRejectedValue(new Error('Status bar error'));
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       
       await expect(initNativeApp()).resolves.not.toThrow();
+      expect(initNetworkMonitor).toHaveBeenCalled();
       
       consoleSpy.mockRestore();
     });

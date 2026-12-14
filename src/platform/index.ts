@@ -7,3 +7,4 @@ export { persistence } from './persistence';
 export { initNetworkMonitor, getNetworkStatus, onNetworkChange } from './networkMonitor';
 export { requestLocationPermissions, checkLocationPermissions } from './permissions';
 export { saveGPXFile, readTempFile, writeTempFile, deleteTempFile } from './fileSaver';
+export { recordingRepository, createRecordingRepository } from './recordingRepository';

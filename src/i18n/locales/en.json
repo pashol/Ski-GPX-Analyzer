@@ -64,6 +64,17 @@
     "heartRate": "Heart Rate"
   },
   "recording": {
+    "saving": "Saving…",
+    "savedLocally": "Saved on this device.",
+    "saveFailed": "Recording not saved. Keep the app open and retry.",
+    "retrySave": "Retry save",
+    "exportFailed": "Saved locally. Public GPX export failed.",
+    "checkpointFailed": "Backup failed. Keep the app open.",
+    "unreadable": "Cannot read recording storage.",
+    "confirmDiscard": "Discard this unsaved recording permanently?",
+    "signal": "GPS signal unavailable.",
+    "battery": "Low battery. Saving progress.",
+    "placeLookup": "Share approximate start location with OpenStreetMap to look up the place name",
     "recording": "Recording",
     "startRecording": "Start Recording",
     "stopRecording": "Stop Recording",
@@ -95,6 +106,8 @@
     "supportMe": "Support me"
   },
   "recovery": {
+    "quarantine": "Set damaged backups aside without deleting them?",
+    "resumeFailed": "Recovery failed. Try again.",
     "title": "Recover Recording?",
     "description": "A recording was interrupted. Would you like to resume or discard it?",
     "resume": "Resume Recording",
@@ -149,6 +162,8 @@
     }
   },
   "analysis": {
+    "movingSpeed": "Moving average",
+    "overallSpeed": "Overall average",
     "title": "Performance Analysis",
     "score": "Score",
     "speedDistribution": "Speed Distribution",

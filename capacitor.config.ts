@@ -6,12 +6,6 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
-    cleartext: true // Allow non-HTTPS map tiles
-  },
-  android: {
-    buildOptions: {
-      signingConfig: 'release'
-    }
   },
   plugins: {
     SplashScreen: {

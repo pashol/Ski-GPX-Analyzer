@@ -70,6 +70,7 @@ export function AnalysisView({ data }: AnalysisViewProps) {
   }, [data.points]);
 
   const timeDistribution = useMemo(() => {
+    if (data.stats.activityTimes) return data.stats.activityTimes;
     let movingTime = 0;
     let stationaryTime = 0;
     let ascentTime = 0;
@@ -95,7 +96,7 @@ export function AnalysisView({ data }: AnalysisViewProps) {
     }
 
     return { movingTime, stationaryTime, ascentTime, descentTime };
-  }, [data.points]);
+  }, [data.points, data.stats.activityTimes]);
 
   const performanceScore = useMemo(() => {
     const speedScore = Math.min(data.stats.maxSpeed / 100, 1) * 25;
@@ -207,6 +208,10 @@ export function AnalysisView({ data }: AnalysisViewProps) {
 
         <div className="analysis-card">
           <h3>⏱️ {t('analysis.timeDistribution')}</h3>
+          {data.stats.movingSpeed !== undefined && (
+            <p>{t('analysis.movingSpeed')}: {formatSpeed(data.stats.movingSpeed, 1)}
+              {' · '}{t('analysis.overallSpeed')}: {formatSpeed(data.stats.avgSpeed, 1)}</p>
+          )}
           <div className="time-stats">
             <div className="time-stat">
               <div className="time-bar" style={{ background: '#00d4ff' }}>

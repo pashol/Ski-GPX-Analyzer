@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { SettingsMenu } from './SettingsMenu';
 
+const setLanguage = vi.fn();
+
 // Mock i18n
 vi.mock('../i18n', () => ({
   useTranslation: () => ({
@@ -17,7 +19,7 @@ vi.mock('../i18n', () => ({
       return translations[key] || key;
     },
     language: 'en',
-    setLanguage: vi.fn(),
+    setLanguage,
   }),
   Language: {} as any,
   SUPPORTED_LANGUAGES: ['en', 'it', 'de', 'fr'],
@@ -110,6 +112,13 @@ describe('SettingsMenu', () => {
   });
 
   describe('Language Selection', () => {
+    it('selects the language code for the chosen name', () => {
+      render(<SettingsMenu />);
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Italiano' }));
+      expect(setLanguage).toHaveBeenCalledWith('it');
+    });
+
     it('should render all supported languages', () => {
       render(<SettingsMenu />);
       

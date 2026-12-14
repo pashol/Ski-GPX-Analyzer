@@ -21,6 +21,9 @@ vi.mock('fit-file-parser', () => {
               position_long: 7.0,
               altitude: 1000,
               heart_rate: 120,
+              enhanced_speed: 36,
+              speed: 30,
+              gps_accuracy: 4,
             },
             {
               timestamp: new Date('2024-01-15T10:01:00Z'),
@@ -28,6 +31,7 @@ vi.mock('fit-file-parser', () => {
               position_long: 7.001,
               altitude: 990,
               heart_rate: 130,
+              speed: 18,
             },
           ],
           sessions: [
@@ -45,6 +49,12 @@ vi.mock('fit-file-parser', () => {
 
 describe('fitParser', () => {
   describe('parseFIT', () => {
+    it('keeps FIT speeds in configured km/h and GPS accuracy in metres', async () => {
+      const { points } = await parseFIT(new ArrayBuffer(100));
+      expect(points[0]).toMatchObject({ gpsSpeed: 36, accuracy: 4 });
+      expect(points[1].gpsSpeed).toBe(18);
+    });
+
     it('should parse FIT file and return GPXData', async () => {
       const buffer = new ArrayBuffer(100);
 

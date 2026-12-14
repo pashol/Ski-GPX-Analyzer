@@ -6,6 +6,7 @@ const filesystemMock = new FilesystemMock();
 
 vi.mock('@capacitor/filesystem', () => ({
   Filesystem: {
+    rename: (opts: Parameters<FilesystemMock['rename']>[0]) => filesystemMock.rename(opts),
     writeFile: (opts: any) => filesystemMock.writeFile(opts),
     readFile: (opts: any) => filesystemMock.readFile(opts),
     deleteFile: (opts: any) => filesystemMock.deleteFile(opts),
@@ -218,9 +219,10 @@ describe('fileSaver', () => {
       const writeFileSpy = vi.spyOn(filesystemMock, 'writeFile');
 
       await writeTempFile('data.json', '{"test": 123}');
+      expect(await readTempFile('data.json')).toBe('{"test": 123}');
 
       expect(writeFileSpy).toHaveBeenCalledWith({
-        path: 'SkiGPXAnalyzer/data.json',
+        path: 'SkiGPXAnalyzer/data.json.tmp',
         data: '{"test": 123}',
         directory: Directory.Data,
         encoding: Encoding.UTF8,
@@ -231,6 +233,15 @@ describe('fileSaver', () => {
       vi.spyOn(filesystemMock, 'writeFile').mockRejectedValueOnce(new Error('No space'));
 
       await expect(writeTempFile('test.json', '{}')).rejects.toThrow('No space');
+    });
+
+    it('preserves the last published generation on promotion failure', async () => {
+      const path = 'checkpoints/example-1.json';
+      await writeTempFile(path, 'old');
+      vi.spyOn(filesystemMock, 'rename').mockRejectedValueOnce(new Error('IO'));
+      await expect(writeTempFile(path, 'new')).rejects.toThrow('IO');
+      expect(await readTempFile(path)).toBe('old');
+      await expect(writeTempFile('../bad', '')).rejects.toThrow();
     });
   });
 

@@ -19,26 +19,7 @@ export async function requestLocationPermissions(): Promise<PermissionStatus> {
       return 'denied';
     }
 
-    // Step 2: Request background location permission (Android 10+)
-    try {
-      // Check current permission status
-      const permissionStatus = await Geolocation.checkPermissions();
-      
-      // If background location is not granted, we need to request it
-      // This requires a second permission dialog on Android 10+
-      if (permissionStatus.location !== 'granted') {
-        // Try to request again - this may trigger background location on some devices
-        const secondRequest = await Geolocation.requestPermissions();
-        if (secondRequest.location !== 'granted') {
-          return 'denied';
-        }
-      }
-    } catch (error) {
-      // Background location might not be supported or user declined
-      console.warn('Background location permission not granted:', error instanceof Error ? error.message : String(error));
-    }
-
-    // Step 3: Request notification permission for foreground service (Android 13+)
+    // Notifications are optional; a second location prompt does not grant background access.
     try {
       const notificationStatus = await ForegroundService.checkPermissions();
       if (notificationStatus.display !== 'granted') {
